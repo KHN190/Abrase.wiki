@@ -48,13 +48,16 @@ All multi-byte integers are little-endian.
 
 ## 2. Instruction Layout
 
-Every instruction in a Polka module is exactly 4 bytes, using one of three layouts:
+Every instruction in a Polka module is exactly 4 bytes, using one of four layouts:
 
 ```h
 3-register form:    [op:8] [r_a:8] [r_b:8] [r_c:8]
 reg + imm16:        [op:8] [r_a:8] [imm:16]
 imm16 only:         [op:8] [pad:8] [imm:16]
+2-reg + imm8:       [op:8] [r_a:8] [r_b:8] [imm:8]
 ```
+
+The `2-reg + imm8` layout is used by `addimm` / `subimm` (immediate-arithmetic fusions) and is structurally identical to the 3-register form — the trailing byte is interpreted as a signed 8-bit immediate rather than a register.
 
 Values exceeding 16 bits (64-bit ints, floats, strings) live in the module's constant pool (up to 65,536 entries, 64-bit each) and are loaded via pushconst.
 
@@ -108,7 +111,7 @@ Comparison always produces 0 or 1 in `r_a`.
 
 Shift count is taken modulo 64.
 
-### 4.4 Control Flow — 5 opcodes (`0x16`–`0x1a`)
+### 4.4 Control Flow — 6 opcodes (`0x16`–`0x1a`, `0x2b`)
 
 | Op | Mnemonic | Form | Semantics |
 |---|---|---|---|
@@ -117,8 +120,12 @@ Shift count is taken modulo 64.
 | `0x18` | `jnz r_a, +off` | reg + imm16 | if `r_a ≠ 0`, `pc := pc + sext(off)` |
 | `0x19` | `call r_a, fn_id` | reg + imm16 | open new frame for `fn_id`; on return, write result to caller's `r_a` |
 | `0x1a` | `ret r_a` | 3-reg (`r_b`, `r_c` unused) | return value `r_a` to the caller's frame |
+| `0x2b` | `call_reg r_a, r_b` | 3-reg (`r_c` unused) | as `call`, but `fn_id` is read from `r_b` at runtime; trap if `r_b > 0xFFFF` or fn_id is unknown |
 
-Jump offsets have each instruction 4 bytes, signed 16-bit. Functions that need farther jumps must be split. Functions are identified by a 16-bit id from the module's function table.
+* Jump offsets have each instruction 4 bytes, signed 16-bit. 
+* Functions that need farther jumps must be split. 
+* Functions are identified by a 16-bit id from the module's function table. 
+* `call_reg` enables runtime dispatch and multi-shot resume.
 
 ### 4.5 Data Movement — 3 opcodes (`0x1b`–`0x1d`)
 
@@ -128,7 +135,7 @@ Jump offsets have each instruction 4 bytes, signed 16-bit. Functions that need f
 | `0x1c` | `copy r_a, r_b` | 3-reg | `r_a := r_b`; both registers remain live |
 | `0x1d` | `move r_a, r_b` | 3-reg | `r_a := r_b`; `r_b` becomes empty (ownership transfer) |
 
-### 4.6 Memory — 6 opcodes (`0x1e`–`0x23`)
+### 4.6 Memory — 5 opcodes (`0x1e`–`0x21`, `0x23`)
 
 | Op | Mnemonic | Form | Semantics |
 |---|---|---|---|
@@ -136,22 +143,20 @@ Jump offsets have each instruction 4 bytes, signed 16-bit. Functions that need f
 | `0x1f` | `st r_a, r_b, offset` | reg + imm16 | `heap[r_b + offset] := r_a` |
 | `0x20` | `ldidx r_a, r_b, r_c` | 3-reg | `r_a := heap[r_b + r_c]` (dynamic offset) |
 | `0x21` | `stidx r_a, r_b, r_c` | 3-reg | `heap[r_b + r_c] := r_a` (dynamic offset) |
-| `0x22` | `lea r_a, r_b, offset` | reg + imm16 | `r_a := r_b + offset` (compute address, no load) |
 | `0x23` | `ref r_a, r_b` | 3-reg | allocate a 1-slot heap object, store `r_b` in it, return pointer in `r_a` |
 
-Offsets are in 64-bit slot units, not bytes.
+Offsets are in 64-bit slot units, not bytes. Slot `0x22` (formerly `lea`) is **reserved / removed**: pointer arithmetic is meaningless under the handle+generation model and the opcode was never load-bearing.
 
-### 4.7 Heap — 3 opcodes (`0x24`–`0x26`)
+### 4.7 Heap — 2 opcodes (`0x24`, `0x26`)
 
 | Op | Mnemonic | Form | Semantics |
 |---|---|---|---|
 | `0x24` | `alloc r_a, size` | reg + imm16 | allocate `size` slots on the heap; pointer in `r_a` |
-| `0x25` | `free r_a` | 3-reg (`r_b`, `r_c` unused) | free the heap object at `r_a` |
-| `0x26` | `drop r_a` | 3-reg (`r_b`, `r_c` unused) | invoke the destructor function for `r_a`'s type (compiler-generated dispatch) |
+| `0x26` | `drop r_a` | 3-reg (`r_b`, `r_c` unused) | rc_dec the heap handle in `r_a`; reclaim when refcount hits 0 |
 
 `alloc` size is in 64-bit slots. The maximum single allocation is 65 535 slots ≈ 512 KB; larger objects must be chunked.
 
-Reference counting is synthesized by the compiler and needs no dedicated opcode.
+Reference counting is synthesized by the compiler via `drop`; no explicit increment opcode. Slot `0x25` (formerly `free`) is **reserved / removed**: forcing a free regardless of refcount is a use-after-free vector and never needed by well-formed codegen.
 
 ### 4.8 Host I/O — 2 opcodes (`0x27`–`0x28`)
 
@@ -172,10 +177,11 @@ A **port** is a 16-bit address defined in _Appendix C: Device Catalog_.
 | `0x50` | Network | connect, send, recv |
 | `0x60` | Clock | now, monotonic, sleep |
 | `0x70` | RandomSource | entropy |
-| `0xE0` | Dispatch | handler-stack lookup for generic effect-op call sites |
-| `0x80`–`0xDF`, `0xE1`–`0xFF` | Reserved / experimental | — |
+| `0xE0` | Dispatch | handler-stack lookup *(VM-internal)* |
+| `0xE1` | Region | `region {}` enter/exit, bulk force-free *(VM-internal)* |
+| `0x80`–`0xDF`, `0xE2`–`0xEF`, `0xF1`–`0xFF` | Reserved / experimental | — |
 
-A module declares the device IDs it requires in its header (§6). The loader rejects modules whose devices the host does not provide.
+A module declares the device IDs it requires in its header (§6). The loader rejects modules whose devices the host does not provide. *VM-internal* IDs (`0xE0`–`0xEF` band) are handled inline by `deo` — always available, must not appear in the module's device-mask.
 
 Host-defined functions are device ports: write arguments to argument ports, write a command index to a trigger port, read the result port. The compiler hides this protocol behind language-level call syntax.
 
@@ -190,9 +196,18 @@ Host-defined functions are device ports: write arguments to argument ports, writ
 * Dispatch Table (Pool): Array of function IDs (return arm at index 0, followed by op arms).
 * Continuation Cell (Heap): 4-slot object `[suspend_pc, suspend_base, dest_reg, alive]`. Created by compiler thunks using device `0xE0`, passed to the arm function, and kept alive for multi-shot resumes.
 
-### 4.10 Opcode Summary
+### 4.10 Immediate Arithmetic — 2 opcodes (`0x2c`–`0x2d`)
 
-Total: **37 opcodes** (`0x00`–`0x2a`). Slots `0x2b`–`0xFF` are reserved for compatible extension.
+| Op | Mnemonic | Form | Semantics |
+|---|---|---|---|
+| `0x2c` | `addimm r_a, r_b, imm8` | reg + reg + imm8 | `r_a := r_b + sext(imm8)` (i64, wraps) |
+| `0x2d` | `subimm r_a, r_b, imm8` | reg + reg + imm8 | `r_a := r_b − sext(imm8)` (i64, wraps) |
+
+Folds the common `pushconst k; add r_a, r_b, r_k` pattern into a single 4-byte instruction when `k` fits in `i8`. Larger constants still go through `pushconst`. Emitted by codegen as a peephole optimization; semantically equivalent to the two-instruction sequence.
+
+### 4.11 Opcode Summary
+
+Total: **38 opcodes** assigned. Slots `0x22` (formerly `lea`) and `0x25` (formerly `free`) are reserved holes — host implementations must reject any module that uses them. Slots `0x2e`–`0xFF` are reserved for compatible extension.
 
 ## 5. Calling Convention
 
@@ -210,6 +225,7 @@ This is version **1.0-experimental**.
 - New opcodes may be assigned in the reserved range (`0x2e`–`0xFF`).
 - New devices may be added to the catalog.
 - No existing instruction semantics change. No existing device port meaning changes. No existing field layout changes.
+- Slots removed from the spec stay reserved — they must not be re-assigned to different semantics.
 
 ## 7. Example
 

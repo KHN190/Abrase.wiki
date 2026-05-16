@@ -8,7 +8,7 @@ We have 3 modes:
 * `@move` (transfer ownership), 
 * `@share` (ref-counted immutable). 
 
-Primitives are `@copy`; collections default to `@move`. Borrows in `region` blocks only — `fn` bodies and handler arm bodies (§4) are implicitly regions.
+Primitives are `@copy`; collections default to `@move`. Borrows in `region` blocks only — `fn` bodies and handler arm bodies (§4) are implicitly regions. A block whose tail value is unused or `Unit` (statement-position blocks, `for`/`while` bodies) is an implicit *escape-barrier* region: no reference may leave it. Bulk force-free at scope end is emitted for explicit `region { ... }` blocks (see [RFC region-shared](rfc-region-shared.md) §3.3).
 
 ```rust
 let x = 42;         // Int, @copy
