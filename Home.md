@@ -8,4 +8,4 @@ Compiler type & behavior checks are made explicit to hinder hallucination and he
 * effect system
 * simplified lifecycle management
 
-It can be added to any Rust application. See [wiki](./wiki).
+It can be added to any Rust application. See [next](./01-design-principles.md).
