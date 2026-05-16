@@ -4,6 +4,10 @@
 
 _In the close future, Myriad should develop as an independent project by itself._
 
+## Safety stance
+
+Myriad performs no in-language safety or correctness checks. The single guarantee: no module — malformed, malicious, or runtime-corrupted — can crash the embedding Rust host or threaten the underlying system. Within that bound, corrupted bytecode may produce corrupted behaviour, and the worst outcome is a clean VM exit.
+
 ## Mandatory: device I/O
 
 Myriad MUST provide two reserved primitives. Every other facility is optional.
