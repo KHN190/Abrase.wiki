@@ -1,6 +1,6 @@
-# Appendix C: Device Catalog
+# Appendix B: Device Catalog
 
-This document extends the [**Polka** bytecode spec](./appendix-bytecode-spec.md) and fixes the meaning of standard ports for Myriad hosts. A **Myriad** host is any runtime that can execute Polka bytecode; this catalog defines the device contract every conforming Myriad implementation must honour for the ports it claims to provide.
+This document extends the [**Polka** bytecode spec](./appendix-bytecode-spec.md) and fixes the standards of Myriad hosts. A **Myriad** host is a runtime instance that can execute Polka bytecode; this catalog defines the device contract every conforming Myriad implementation must honour for the ports it claims to provide.
 
 A Polka module declares the device IDs it requires in its `.pk` header. The loader rejects modules referring to devices the host does not provide.
 
@@ -100,7 +100,7 @@ Same shape as FileSystem: stateful handles, byte-stream I/O. Hosts may map this 
 | `0x01` | in | One random 64-bit word. |
 | `0x02` | out | Seed the generator with the written value. Hosts using a non-deterministic source may ignore. |
 
-## 17.9 Dispatch (`0xE0`) — VM-internal
+## 17.9 Dispatch (`0xE0`) — System Reserved
 
 The bridge between bytecode and the VM's handler stack. Used by compiler-generated dispatch thunks; user code never writes to these ports directly.
 
@@ -111,12 +111,12 @@ The bridge between bytecode and the VM's handler stack. Used by compiler-generat
 
 The VM provides this device unconditionally; modules using effects implicitly require it.
 
-Coroutines, schedulers, and other concurrency abstractions are built on top of this device by host-defined effect handlers — the bytecode itself has no concurrency primitives (no `spawn` / `join` / `yield`). A host that wants cooperative tasks declares a `scheduler` effect and implements its handler arms using the continuation-cell protocol of bytecode §3.9.
+A host that wants cooperative tasks declares a `scheduler` effect and implements its handler arms using the continuation-cell protocol of bytecode §3.9.
 
-## 17.10 Region (`0xE1`) — VM-internal
+## 17.10 Region (`0xE1`) — System Reserved
 
 Implements `region {}` bulk force-free (RFC `region-shared` §3.3). Port `0x00` out = push region; port `0x01` out = pop + force-free all allocs recorded under it.
 
 ## 17.11 Reserved
 
-Device IDs `0x80`–`0xDF`, `0xE2`–`0xEF`, `0xF1`–`0xFF` are unassigned. The `0xE0`–`0xEF` band is reserved for VM-internal devices handled inline by the interpreter (no `Device` trait impl).
+Device IDs `0x80`–`0xDF`, `0xE2`–`0xEF`, `0xF1`–`0xFF`, `0xE0`–`0xEF` are unassigned. They are reserved for future extensions.
