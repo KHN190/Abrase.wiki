@@ -4,9 +4,20 @@
 
 _In the close future, Myriad should develop as an independent project by itself._
 
-## Safety stance
+## Safety Stance: Sandbox Boundary
 
-Myriad performs no in-language safety or correctness checks. The single guarantee: no module — malformed, malicious, or runtime-corrupted — can crash the embedding Rust host or threaten the underlying system. Within that bound, corrupted bytecode may produce corrupted behaviour, and the worst outcome is a clean VM exit.
+User code may corrupt its own behavior arbitrarily. The VM enforces a single boundary: user code cannot threaten the embedding.
+
+Thus,
+
+1. User hack & corruption is allowed
+2. Worst outcome is clean halt with an error
+3. Host function safety is embedding's responsibility
+
+Device ports (0xE0, 0xE1) provide a **persistence** method — the ability to read/write VM-internal state across function calls. We do not hide them from users.
+
+- **0xE0 (Dispatch)**: handler stack lookup.
+- **0xE1 (Region)**: region table.
 
 ## Mandatory: device I/O
 

@@ -177,11 +177,13 @@ A **port** is a 16-bit address defined in _Appendix C: Device Catalog_.
 | `0x50` | Network | connect, send, recv |
 | `0x60` | Clock | now, monotonic, sleep |
 | `0x70` | RandomSource | entropy |
-| `0xE0` | Dispatch | handler-stack lookup *(VM-internal)* |
-| `0xE1` | Region | `region {}` enter/exit, bulk force-free *(VM-internal)* |
+| `0xE0` | Dispatch | handler-stack lookup *(VM-internal, user-accessible)* |
+| `0xE1` | Region | `region {}` enter/exit, bulk force-free *(VM-internal, user-accessible)* |
 | `0x80`–`0xDF`, `0xE2`–`0xEF`, `0xF1`–`0xFF` | Reserved / experimental | — |
 
 A module declares the device IDs it requires in its header (§6). The loader rejects modules whose devices the host does not provide. *VM-internal* IDs (`0xE0`–`0xEF` band) are handled inline by `deo` — always available, must not appear in the module's device-mask.
+
+**Note on 0xE0 and 0xE1 (Dispatch and Region):** These devices expose VM-internal state to user code intentionally. User code may corrupt the handler dispatch table (0xE0) or region stack (0xE1), causing wrong handlers to execute or heap memory to leak. This is acceptable under the sandbox principle (see 15-Myriad-Design.md): corruption is confined to user code's own behavior and does not threaten the embedding. Device ports thus serve as a **persistence mechanism** that enables user hacks while preserving VM safety.
 
 Host-defined functions are device ports: write arguments to argument ports, write a command index to a trigger port, read the result port. The compiler hides this protocol behind language-level call syntax.
 
@@ -207,7 +209,7 @@ Folds the common `pushconst k; add r_a, r_b, r_k` pattern into a single 4-byte i
 
 ### 4.11 Opcode Summary
 
-Total: **38 opcodes** assigned. Slots `0x22` (formerly `lea`) and `0x25` (formerly `free`) are reserved holes — host implementations must reject any module that uses them. Slots `0x2e`–`0xFF` are reserved for compatible extension.
+Total: **44 opcodes** assigned. Slots `0x22` (formerly `lea`) and `0x25` (formerly `free`) are reserved holes — host implementations must reject any module that uses them. Slots `0x2e`–`0xFF` are reserved for compatible extension.
 
 ## 5. Calling Convention
 
