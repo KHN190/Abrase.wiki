@@ -2,7 +2,7 @@
 
 **Polka** is the bytecode. **Myriad** is the host runtime that executes it. The compiler emits Polka; any conforming Myriad host can load and run a Polka module.
 
-The VM is entirely unaware of types or data structures. It runs only calculation, and extended capabilities are provided by the host Myriad.
+Myriad is entirely unaware of complex types or data structures. And the extended system capabilities shall be provided by the host.
 
 ## 1. Module Format (`.pk`)
 
@@ -220,7 +220,25 @@ When `call r_a, fn_id` executes:
 3. Caller must arrange arguments in the new window's `r0–r(param_count - 1)`before calling.
 4. On ret `r_x`, the VM writes `r_x` to the caller's target register and pops the frame.
 
-## 6. Versioning
+## 6. Bytecode Product Stability
+
+**Immutable (bytecode format itself):**
+- 44 opcodes and their semantics
+- 4-byte instruction encoding
+- Instruction formats (3-reg, reg+imm16, imm16-only, reg+reg+imm8)
+- Constant pool format (64-bit values)
+- Module header layout
+- Device catalog (device IDs, port meanings)
+
+**Mutable (VM runtime state):**
+- Heap objects created at runtime (continuation cells, dispatch tables)
+- Region table management
+- Handler frame structure and dispatch
+- Register allocation and frame management
+
+The bytecode itself is immutable to ensure loaded modules remain valid across Myriad versions. Runtime structures may be optimized without breaking modules.
+
+## 7. Versioning
 
 This is version **1.0-experimental**.
 
@@ -229,16 +247,12 @@ This is version **1.0-experimental**.
 - No existing instruction semantics change. No existing device port meaning changes. No existing field layout changes.
 - Slots removed from the spec stay reserved — they must not be re-assigned to different semantics.
 
-## 7. Example
-
-Source:
+## 8. Example
 
 ```rust
 fn add(x: Int, y: Int) -> Int { x + y }
 fn main() -> Int { add(2, 3) }
 ```
-
-Bytecode:
 
 ```rust
 .constants

@@ -22,7 +22,7 @@ region { let s = Shared(1); }            // OK
 region cache { let s = Shared(1); }      // OK
 ```
 
-3.2 — Type carries region label: `Shared<T> @ r`. Two `Shared`s from different regions are incompatible; references can't cross regions.
+3.2 — Internally, type system tracks region label: `Shared<T> @ r` (not user-visible syntax). Two `Shared`s from different regions are typeck-incompatible; references can't cross regions. User syntax: only `region r { ... }` expression.
 
 3.3 — Region exit force-frees every `Shared` allocated inside, regardless of rc. Typeck guarantees no live reference escapes, so this is sound.
 
@@ -37,7 +37,7 @@ region cache { let s = Shared(1); }      // OK
 | scalars, `&T` | Copy | none |
 | String / record / variant / array | Move (Copy if all fields Copy) | none |
 | Closure value | Move | none (§2 restricts captures) |
-| `Shared<T> @ r` | Share | bounded by region `r` |
+| `Shared<T>` (in `region r { ... }`) | Share | bounded by region |
 
 ## Alternatives considered
 
