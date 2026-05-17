@@ -31,7 +31,8 @@ handle work() {
 }
 ```
 
-Effects are sets (order irrelevant).
+* Effects are sets (order irrelevant).
+* `main() {}` must be pure (all effects handled). 
 
 **Notices**:
 
