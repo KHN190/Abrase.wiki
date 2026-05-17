@@ -5,7 +5,7 @@ Concurrency is provided by effect system.
 ## Example
 
 ```rust
-effect pause { fn wait(ms: Int) -> Unit }
+effect pause { op wait(ms: Int) -> Unit }
 
 fn step() -> <pause> Int {
   pause.wait(10);                    // suspension point — handler decides

@@ -34,7 +34,7 @@ type Shape = | Circle { radius: Float } | Point
 fn sort<T>(xs: List<T>) -> List<T> where T: Ord { ... }
 
 // Effect
-effect Logger { fn log(msg: String) -> Unit }
+effect Logger { op log(msg: String) -> Unit }
 ```
 
 Notes:

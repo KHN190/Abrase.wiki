@@ -24,7 +24,7 @@ let result = handle compute() {
   exn e   => Err(e),
 };
 
-effect logger { fn log(msg: String) -> Unit }
+effect logger { op log(msg: String) -> Unit }
 handle work() {
   return v          => v,
   logger.log msg    => { ...; resume(()) },

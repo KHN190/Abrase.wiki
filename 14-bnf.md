@@ -113,7 +113,7 @@
 
 <effect-decl>     ::= 'pub'? 'effect' <identifier> '{' <effect-op>* '}'
 
-<effect-op>       ::= 'fn' <identifier> '(' <param-list>? ')' '->' <type>
+<effect-op>       ::= 'op' <identifier> '(' <param-list>? ')' '->' <type>
 ```
 
 ### 5 Functions
@@ -346,11 +346,22 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
 
 <wildcard-pattern>::= '_'
 
-<tuple-pattern>   ::= '(' <pattern> (',' <pattern>)* ','? ')'
+<rest-pattern>    ::= '..'
 
-<array-pattern>   ::= '[' <pattern> (',' <pattern>)* ','? ']'
+<tuple-pattern>   ::= '(' <tuple-elem>* ','? ')'
 
-<record-pattern>  ::= <qualified-name> '{' <field-pattern> (',' <field-pattern>)* (',' '..')? ','? '}'
+<tuple-elem>      ::= <pattern>
+                    | <rest-pattern>
+
+<array-pattern>   ::= '[' <array-elem>* ','? ']'
+
+<array-elem>      ::= <pattern>
+                    | <rest-pattern>
+
+<record-pattern>  ::= <qualified-name> '{' <record-elem>* ','? '}'
+
+<record-elem>     ::= <field-pattern>
+                    | <rest-pattern>
 
 <field-pattern>   ::= <identifier> ':' <pattern>
                     | <identifier>
