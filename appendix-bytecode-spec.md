@@ -55,7 +55,7 @@ Values exceeding 16 bits live in the constant pool and are loaded via `pushconst
 
 ## 4. Instruction Set
 
-### 4.1 Arithmetic — `0x00`–`0x05`
+### 4.1 Integer Arithmetic — `0x00`–`0x05`
 
 | Op | Mnemonic | Semantics |
 |---|---|---|
@@ -66,9 +66,21 @@ Values exceeding 16 bits live in the constant pool and are loaded via `pushconst
 | `0x04` | `mod r_a, r_b, r_c` | `r_a := r_b % r_c`; trap on `r_c == 0` |
 | `0x05` | `neg r_a, r_b` | `r_a := −r_b` |
 
-Float arithmetic goes through native functions (`__float_add` etc.); codegen emits `call` for Float operands.
+### 4.1b Float Arithmetic — Float-tagged
 
-### 4.2 Comparison — `0x06`–`0x0b`
+| Mnemonic | Semantics |
+|---|---|
+| `fadd r_a, r_b, r_c` | `r_a := r_b + r_c` (f64) |
+| `fsub r_a, r_b, r_c` | `r_a := r_b − r_c` (f64) |
+| `fmul r_a, r_b, r_c` | `r_a := r_b × r_c` (f64) |
+| `fdiv r_a, r_b, r_c` | `r_a := r_b ÷ r_c` (f64; IEEE) |
+| `fneg r_a, r_b` | `r_a := −r_b` (f64) |
+| `flt r_a, r_b, r_c` | `r_a := r_b < r_c` (false if either is NaN) |
+| `feq r_a, r_b, r_c` | `r_a := r_b == r_c` (false if either is NaN) |
+
+Float `>` lowers to `flt` with swapped operands. `>=` / `<=` / `!=` are unimplemented as dedicated opcodes; emit-time error or fall through to the integer comparison opcode (which compares NaN-box bit patterns, not float values — caller's responsibility to avoid).
+
+### 4.2 Integer Comparison — `0x06`–`0x0b`
 
 | Op | Mnemonic | Semantics |
 |---|---|---|
@@ -79,7 +91,7 @@ Float arithmetic goes through native functions (`__float_add` etc.); codegen emi
 | `0x0a` | `lte r_a, r_b, r_c` | signed i64 `<=` |
 | `0x0b` | `gte r_a, r_b, r_c` | signed i64 `>=` |
 
-Result is 0 or 1. Float comparison uses `__float_lt`; `>` lowers to `<` with swapped operands.
+Result is 0 or 1. Floats use `flt` / `feq` (see 4.1b).
 
 ### 4.3 Bitwise — `0x0c`–`0x10`
 
