@@ -1,5 +1,7 @@
 # 5. Ownership & Lifecycle
 
+Memory management is crossed by ownership and lifecyle. The first is addressed by Rust-like borrow, move, share; the later is enforced by Region with a few restrictions.
+
 Every value has one of three ownership modes, inferred from its type. Primitives (`Int`, `Float`, `Bool`, `Char`, `Unit`) are **copy** — bitwise duplicated at every use, source stays live. Strings, arrays, records, variants, and closures are **move** — ownership transfers at assignment or call, source is invalidated. `Shared<T>` is **share** — ref-counted, the handle itself moves but the underlying slot is shared.
 
 ```rust
@@ -63,8 +65,6 @@ region outer {
 }                // region_pop outer: force_free x
 ```
 
-When a value legitimately escapes a region — a `break` value, a `return`, or an effect carry-out — the compiler emits `region_forget(slot)` before the pop. This removes the slot from the region's list so it is not force-freed. The escaping value then lives under the caller's ownership.
-
 Implicit regions (no user syntax):
 
 * `fn` body — push on entry, pop on return
@@ -79,17 +79,45 @@ Only `Shared<T>` is ref-counted. `Shared(x)` creates a slot with rc=1. `.clone()
 
 Heap slots are generation-tagged: any stale handle that survives a free will trap on access.
 
-## Borrow Barrier
+## Escape Rules
 
-No `&T` originating outside a handler block may be live at an effect-op call site. Data must flow through `resume` arguments and effect operation return values.
+Not all values are bound to the region they were allocated in. **Move-typed values** (records, strings, arrays, closures) may freely escape via `break`, `return`, or effect carry-out. When this happens, the compiler emits `region_forget(slot)` before the region pops, removing that slot from the force-free list so the value survives under the caller's ownership.
+
+`Shared<T>` and `&T` are different: they are statically rejected from every escape path. All the entries below are **compile errors**, not runtime leaks.
+
+| Type | Rejected escape path |
+|---|---|
+| `Shared<T>` | Region result value (tail expr / `break` / `return`) |
+| `Shared<T>` | Closure capture from an enclosing region |
+| `&T` | Live at region exit |
+| `&T` | Live at loop body exit (`for`, `while`, `loop`) |
+| `&T` | Live at any effect operation call site |
+| `&T` | Closure capture (closures have no region to anchor to) |
+| `let mut` binding | Closure capture (mutation must go through the `state` effect) |
 
 ```rust
-region outer {
-  let view = &data;
-  handle compute() {
-    my_effect.op => { use(view); resume(()) }  // ERROR: view crosses suspension point
-  }
+// move value escapes fine — region_forget emitted, caller owns it
+let rec = region { Point { x: 1, y: 2 } };   // ok
+
+// Shared and &T are rejected
+let h = region { Shared(42) };                // ERROR: Shared cannot escape region
+
+region {
+  let s = Shared(1);
+  let f = || *s;                              // ERROR: closure cannot capture Shared 's'
 }
+
+region {
+  let view = &arr;
+  for _ in items { use(view) }               // ERROR: borrow 'view' live across loop exit
+  eff.op(x);                                 // ERROR: borrow 'view' live across effect op
+  let f = || view[0];                        // ERROR: closure cannot capture reference 'view'
+}
+
+let mut counter = 0;
+let f = || counter + 1;                       // ERROR: mutable binding 'counter' cannot be captured by a closure
 ```
 
-Handler arm rules: `resume` is multi-shot; the continuation lives in the arm's region and can be re-entered multiple times. The arm can hold local state across resumes. If the arm exits without `resume`, the suspended function's live references are dropped.
+The borrow-barrier error message is: *"Borrow 'x' is live across '…'; move it into the current region or drop it before the call."*
+
+Handler arm bodies are implicit regions. A `&T` originating outside the handler cannot cross into an arm body — data must travel through `resume` arguments and effect operation return values. If an arm exits without calling `resume`, the suspended function's live references are dropped.

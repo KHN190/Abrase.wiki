@@ -27,6 +27,13 @@ type User = { name: String, age: Int }
 // Variant
 type Shape = | Circle { radius: Float } | Point
 
+// Recursive (self) and mutually recursive ADTs are allowed; each payload
+// reference is a heap handle, so size is bounded regardless of depth.
+type Tree  = Leaf | Node(Int, Tree, Tree)
+type Expr  = Lit(Int) | App(Expr, Expr)
+type Value = VInt(Int) | VClos(Expr, Env)
+type Env   = ENil | ECons(Value, Env)
+
 // Function type
 (Int, String) -> <exn<E>> Bool
 

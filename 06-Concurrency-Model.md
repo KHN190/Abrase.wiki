@@ -35,7 +35,10 @@ fn main() -> Int {
 
 ## Stateful Handler
 
-The handler holds state across multiple resumes.
+Deep handlers fold the value of each `resume(())` into the arm body, so a
+running accumulator falls out of the structure without mutation. `let mut`
+cannot be captured into a closure or handler arm body (see §5), so this
+fold style is the idiomatic way to express state through handlers.
 
 ```rust
 effect acc { op add(n: Int) -> Unit }
@@ -47,10 +50,9 @@ fn compute() -> <acc> Unit {
 }
 
 fn run() -> Int {
-  let total = 0;
   handle compute() {
-    return _    => total,
-    acc.add n   => { total = total + n; resume(()) }
+    return _   => 0,
+    acc.add n  => n + resume(())
   }
 }
 // run() == 18
