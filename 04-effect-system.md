@@ -84,3 +84,8 @@ handle computation {
 ```
 
 `return` and `exn` arms have no such constraint — they are plain expressions.
+
+## Current Limitations (WIP)
+
+- **Multiple `resume`** — calling `resume` more than once in a single arm invocation is not yet implemented. Each arm invocation must call `resume` exactly once.
+- **Nested handlers** — a `handle` block inside a handler arm body is not yet implemented.

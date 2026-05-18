@@ -1,31 +1,93 @@
-# 9. Concurrency Model
+# 6. Concurrency Model
 
-Abrase has no threads or async/await. Concurrency is expressed through the effect system: a suspended function is a first-class continuation; the handler decides when and how to resume it.
+Concurrency is expressed through the effect system. Currently this supports single-computation coroutine patterns.
 
-## Coroutines via Effects
+> Multi-shot branching and true multi-task scheduling (multiple independent computations interleaved by a scheduler) requires first-class continuations — `resume` storable as a value — which is not yet implemented.
 
-Any function whose effect set is fully handled becomes a coroutine. The handler drives execution.
+## Generator
+
+A function suspends with `yield`; the handler receives each value and drives it forward with `resume`.
 
 ```rust
 effect gen { op yield(v: Int) -> Unit }
 
-fn produce() -> <gen> Unit {
-  gen.yield(10);
-  gen.yield(20)
+fn range(n: Int) -> <gen> Unit {
+  let i = 0;
+  while i < n { gen.yield(i); i = i + 1; }
 }
 
-fn sum_yields() -> Int {
-  handle produce() {
-    return _      => 0,
-    gen.yield v   => v + resume(())   // resume re-enters produce; multi-shot
+fn sum_range(n: Int) -> Int {
+  handle range(n) {
+    return _     => 0,
+    gen.yield v  => v + resume(())
   }
 }
-// sum_yields() == 30
+
+fn main() -> Int {
+  handle range(5) {
+    return _     => (),
+    gen.yield v  => { println("{v}"); resume(()) }
+  };
+  sum_range(5)
+}
+// prints 0 1 2 3 4
 ```
 
-## Multiple Effects
+## Stateful Handler
 
-A function can carry multiple effects. Handlers nest — each layer strips one effect.
+The handler holds state across multiple resumes.
+
+```rust
+effect acc { op add(n: Int) -> Unit }
+
+fn compute() -> <acc> Unit {
+  acc.add(10);
+  acc.add(5);
+  acc.add(3);
+}
+
+fn run() -> Int {
+  let total = 0;
+  handle compute() {
+    return _    => total,
+    acc.add n   => { total = total + n; resume(()) }
+  }
+}
+// run() == 18
+```
+
+## Dependency Injection
+
+The caller defines the behavior; the computation just calls the effect op. Useful for testing.
+
+```rust
+effect clock { op now() -> Int }
+
+fn measure() -> <clock> Int {
+  let t0 = clock.now();
+  work();
+  clock.now() - t0
+}
+
+// production
+handle measure() {
+  return v   => v,
+  clock.now  => resume(now()),
+}
+
+// test: inject fixed time
+let tick = 0;
+handle measure() {
+  return v   => v,
+  clock.now  => { tick = tick + 100; resume(tick) }
+}
+```
+
+## Multiple Effects (WIP)
+
+A function can carry multiple effects. Handlers nest — each layer strips one effect. 
+
+> For WIP: it currently returns a syntax error.
 
 ```rust
 effect counter { op bump(by: Int) -> Int }
@@ -39,10 +101,10 @@ fn worker(start: Int) -> <counter, logger> Int {
 }
 
 fn main() -> Int {
-  handle                          // outer: handles counter
-    handle worker(10) {           // inner: handles logger
-      return v        => v,
-      logger.note _   => resume(())
+  handle
+    handle worker(10) {
+      return v      => v,
+      logger.note _ => resume(())     // discard log
     }
   {
     return v          => v,
@@ -51,9 +113,11 @@ fn main() -> Int {
 }
 ```
 
-## Branching via Resume
+## Branching / Search (WIP)
 
-`resume` is multi-shot. A handler can call it more than once to explore multiple execution paths.
+A function can carry multiple effects. Handlers nest — each layer strips one effect. 
+
+> For WIP: it currently returns a syntax error.
 
 ```rust
 effect choose { op pick() -> Bool }
@@ -66,8 +130,9 @@ fn search() -> <choose> Int {
 
 fn count_match() -> Int {
   handle search() {
-    return v      => if v == 11 { 1 } else { 0 },
-    choose.pick   => resume(true) + resume(false)   // explore both branches
+    return v    => if v == 11 { 1 } else { 0 },
+    choose.pick => resume(true) + resume(false)
   }
 }
+// explores all 4 combinations; counts how many sum to 11
 ```
