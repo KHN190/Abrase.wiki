@@ -1,47 +1,86 @@
 # 4. Effect System
 
-An extension of the classic type system. Side effects are made explicit in signatures; the compiler tracks and checks them.
+An extension of the classic type system. Side effects are made explicit in signatures.
+
+A behavior is a **side effect** only if it is observable outside the current computation. The following are **not** side effects: arithmetic, comparisons, struct/array construction and reads, mutation of locally owned data, `let`/`let mut` bindings, closures, pure function calls, and internal memory management (alloc/drop/ref/region). Runtime traps (div-by-zero, out-of-bounds, stale handle) are invariant violations, not effects. Heap allocation is a side effect (it modifies allocator state), but is not tracked in the type system — tracking it would infect every struct and array construction, and OOM is treated as a fatal trap rather than a handleable failure.
 
 Built-in effects:
 
 * `<total>` — pure, default
 * `<div>` — diverges
 * `<exn<E>>` — throws
-* `<state<S>>` — mutable state
-* `<alloc>` — heap allocation
-* `<nondet>` — non-determinism
+* `<IO>` — file, network, graphics, time, heap alloc
+* `<nondet>` — random numbers, non-determinism (`Random` in signatures)
+
+`<nondet>` is separate from `<IO>` so a function can declare non-determinism without requesting full IO access.
 
 Users can declare custom effects.
 
 ```rust
-fn add(x: Int, y: Int) -> Int { x + y } // <total>
-fn divide(x: Int, y: Int) -> <exn<E>> Int { ... }
+fn add(x: Int, y: Int) -> Int { x + y }      // <total>
+fn divide(x: Int, y: Int) -> <exn<DivErr>> Int { ... }
 
 fn map<T, U, e>(xs: List<T>, f: (T) -> <e> U) -> <e> List<U>  // effect polymorphic
+```
 
-let result = handle compute() {
+Handling built-in `<exn>`:
+
+```rust
+// turn a throwing computation into a Result
+let result = handle divide(x, 0) {
   return v => Ok(v),
   exn e   => Err(e),
 };
+```
 
+`<IO>` and `<nondet>` are type-level annotations — they mark which functions touch the outside world, but their implementations are native and cannot be intercepted via `handle`. To mock or control them, wrap them in a user-defined effect:
+
+```rust
+effect clock { op now() -> Int }
+
+fn timed_task() -> <clock> Unit {
+  let t = clock.now();
+  println("started at {t}");
+}
+
+// production: forward to built-in
+handle timed_task() {
+  return _      => (),
+  clock.now     => resume(now()),
+};
+
+// test: inject fake time
+handle timed_task() {
+  return _      => (),
+  clock.now     => resume(0),
+};
+```
+
+Custom effect:
+
+```rust
 effect logger { op log(msg: String) -> Unit }
+
 handle work() {
   return v          => v,
-  logger.log msg    => { ...; resume(()) },
+  logger.log msg    => { println("[log] {msg}"); resume(()) },
 }
 ```
 
 * Effects are sets (order irrelevant).
-* `main() {}` must be pure (all effects handled). 
+* `main() {}` must be pure (all effects handled).
 
-**Notices**:
+## Handler Rules
 
-These are enforced to prevent dangling references:
+Effect arms (`effect.op => body`) must **always** call `resume(x)`, `return(x)`, or `throw(e)` on every path. A body that falls through without one of these leaks the captured continuation — the compiler rejects it.
 
-* `resume` can be called multiple times.
-* Each handler arm creates a local region.
-* A function cannot pause if it is borrowing data from outside the handler block.
-* Data only enters the paused function through `resume`, and exits when the function pauses again.
-* The handler can keep its own private variables to track things across multiple resumes.
-* A function can finish without calling `resume`, which calls drop of its references at its region exit.
+```rust
+handle computation {
+  logger.log msg =>
+    if msg.length > 10 then resume(())
+    else return(0)    // ✓ both branches diverge
+    // ✗ no else: one path falls through
+}
+```
 
+`return` and `exn` arms have no such constraint — they are plain expressions.

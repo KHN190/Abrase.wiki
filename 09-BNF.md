@@ -380,7 +380,15 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
                     | <string-literal>
                     | <unit-literal>
 
-<int-literal>     ::= <digit>+
+<int-literal>     ::= <dec-int> | <hex-int> | <bin-int>
+
+<dec-int>         ::= <digit> ('_'? <digit>)*
+
+<hex-int>         ::= '0' ('x' | 'X') <hex-digit> ('_'? <hex-digit>)*
+
+<bin-int>         ::= '0' ('b' | 'B') <bin-digit> ('_'? <bin-digit>)*
+
+<bin-digit>       ::= '0' | '1'
 
 <float-literal>   ::= <digit>+ '.' <digit>+ <exponent>?
                     | <digit>+ <exponent>
