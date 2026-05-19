@@ -32,13 +32,17 @@ Before codegen, `let` bindings inside loop bodies are hoisted out if the bound n
 
 Self-recursive calls in tail position — the return expression of a block, or the tail of an `if` or `match` arm — are rewritten to move arguments into parameter slots and `Jmp` back to the function entry. Frame depth stays constant regardless of recursion depth.
 
-## Runtime: NaN-boxed Value
+## Runtime: Type-Agnostic Value
 
-`Value` is a single 64-bit word. Floats use standard IEEE 754. All other types — `Int`, `Bool`, `Char`, `Unit`, heap handles, box references, string constants — live in the quiet-NaN payload with a 3-bit tag. Integers within ±2^47 are stored fully inline. Only integers outside that range and heap strings need a separate allocation.
+`Value` is a single 64-bit word with no tag. Type is known from compiler, which emits typed OpCode, and emits compiler masks (for constants and frame registers). The interpreter sees u64 for everything.
 
-## Runtime: Free-list Allocation
+## Runtime: Free-list Allocation & Generation
 
-Both the heap and the box pool recycle freed slots: on release, the slot index goes onto a free list; the next allocation pops from it before growing the backing store. Slot reuse on the heap increments a generation counter, so any stale handle to a freed slot is detected immediately.
+The heap recycles freed slots: on release, the slot index goes onto a free list; the next allocation pops from it before growing the backing store. Slot reuse increments a generation counter, so any stale handle to a freed slot is detected immediately.
+
+## Runtime: Register Mask Tracking
+
+Each frame maintains a 64-bit mask tracking which of its 64 registers hold heap handles vs. plain values. This enables proper reference-counting on `Drop` and correct snapshot-restore for suspension.
 
 ## Runtime: Deep Forget
 

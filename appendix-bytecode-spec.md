@@ -51,7 +51,9 @@ Values exceeding 16 bits live in the constant pool and are loaded via `pushconst
 
 ## 3. Register Model
 
-256 registers per frame (r0–r255), 64 bits each. Every call opens a new register window; the VM tracks base and return address internally.
+64 registers per frame (r0–r63), 64 bits each. Registers are reused at statement and block boundaries. Every call opens a new register window; the VM tracks base and return address internally.
+
+Each frame maintains a mask (one u64) to track which registers hold heap handles vs. plain values.
 
 ## 4. Instruction Set
 
