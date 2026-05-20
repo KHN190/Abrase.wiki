@@ -34,7 +34,7 @@ When the body or an arm-continuation returns, the return value is routed through
 
 ## Handler Frame and Cleanup
 
-The handler stack (`self.handlers`) is separate from the call stack (`self.frames`). Each `HandlerFrame` tracks the effect, dispatch table, all cont cells allocated under it, and the pending return arm. When the handler pops, its cont cells are removed from the region table so they are not double-freed by `region_pop`.
+The handler stack (`self.handlers`) is separate from the call stack (`self.frames`). Each `HandlerFrame` tracks the effect, dispatch table, all cont cells allocated under it, and the pending return arm. When the handler pops, each cont cell allocated under it is removed from the region table and `rc_dec`'d so the cell and its captured snapshot are reclaimed. The region-table removal prevents double-free at `region_pop`; the `rc_dec` ensures the cell and what it captured are actually freed.
 
 ## Special Cases
 

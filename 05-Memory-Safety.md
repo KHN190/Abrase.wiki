@@ -27,7 +27,7 @@ Drop happens at **last use**, not scope end. The compiler tracks this and emits 
 
 ## Borrows
 
-`&T` is a raw pointer scoped to a `region` block. It does not affect refcount — validity is enforced entirely at compile time. `fn` bodies and handler arm bodies are implicit regions.
+`&T` is a raw pointer scoped to a `region` block. It does not affect refcount — validity is enforced entirely at compile time. Handler arm bodies are implicit regions.
 
 Reference rules inside a region: many `&T` XOR one `&mut T` XOR move.
 
@@ -51,11 +51,10 @@ A region is a lexical lifetime scope. On entry the VM calls `region_push`, openi
 
 Implicit regions (no user syntax):
 
-* `fn` body — push on entry, pop on return
 * handler arm body — push on arm entry, pop after `resume` or arm exit
 * statement-position block, loop body
 
-Regions inner pops before outer. Every allocation lives inside some region; the root region is `main`'s implicit fn body.
+Regions inner pops before outer. `fn` bodies are not regions; outside an explicit `region` block, cleanup is by per-block `Drop` emission and refcount alone. This is sound because `Shared<T>` can only be constructed inside an explicit region, so no rc cycle can form outside one.
 
 An **escape-barrier** is set on each region; compiler rejects any reference that would outlive the block.
 
@@ -79,6 +78,8 @@ let rec = region { Point { x: 1, y: 2 } };   // ok: Point moves out
 let h   = region { Shared(42) };              // ERROR: Shared cannot escape
 let r   = region { &arr };                    // ERROR: &T cannot escape
 ```
+
+Crossing the boundary is paired: the inner region forgets the moved slot (so `region_pop` will not force-free it) and the outer scope assumes ownership through its own `Drop`. There is no naked forget.
 
 2. An effect **handler**. A value may return from a matched arm; 1) the compiler ensures for every `eff.op(..)` in the program, a matching handler is installed; 2) The handler cannot be stale at runtime for its capture cannot outlive it.
 
@@ -111,4 +112,4 @@ region {
 
 The borrow-barrier error message is: *"Borrow 'x' is live across '…'; move it into the current region or drop it before the call."*
 
-For implementation details, look into `HandlerFrame`.
+Handler pop must recursively drop all unresumed cont cells and their snapshots. For implementation details, look into `HandlerFrame`.
