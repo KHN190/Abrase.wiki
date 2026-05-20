@@ -1,232 +1,275 @@
-# Appendix A: Bytecode Specification
+# Polka / Myriad Spec
 
-**Polka** is the bytecode. **Myriad** is the host runtime that executes it. The compiler emits Polka; any conforming Myriad host can load and run a Polka module.
+Polka is the bytecode. Myriad is the runtime. The compiler emits Polka modules (`.pk`); any conforming Myriad host can load and execute them.
 
-Myriad is entirely unaware of complex types or data structures. And the extended system capabilities shall be provided by the host.
+This file is the single source of truth for both bytecode and runtime behavior.
 
-## 1. Module Format (`.pk`)
+## 1. Data Model
+
+- **Value**: untagged `u64`. Type is implied by the opcode and by mask bits maintained alongside.
+- **Frame**: `{func_id, ip, base_reg, dest_reg, mask:u64}`. 64 registers per frame. `mask` marks which registers hold heap handles.
+- **Cell**: heap object `{rc, mask:[u64], slots:[u64]}`. Continuation and snapshot cells are normal cells with documented slot layouts; not separate types.
+- **Region table**: stack of regions; each region records cells allocated under it. Popping a region force-frees them.
+- **Handler stack**: independent from the call stack. Each element: `{effect_id, dispatch_table_ptr, region_id, cell_slot, pending_return_arm?}`.
+
+Sentinels: `HANDLE_NONE` (null handle), `0xFFFF` (dispatch no-match).
+
+## 2. Module Format (`.pk`)
 
 ```
-[HEADER, 40 bytes]
-  magic:4              = 0xECFF00EC
-  version:2            = 0x0100  (1.0)
-  flags:2              reserved
-  device_mask:32       bitmap of required device IDs (256 bits)
-  const_offset:4       byte offset to constants section
-  fn_table_offset:4    byte offset to function table
-  code_offset:4        byte offset to code section
-  debug_offset:4       byte offset to debug section (0 if absent)
+HEADER (40 bytes)
+  magic:4              0xECFF00EC
+  version:2            0x0100
+  flags:2
+  device_mask:32       one bit per device id; checked at load
+  const_offset:4
+  fn_table_offset:4
+  code_offset:4
+  debug_offset:4       0 if absent
 
-[CONSTANTS SECTION]
+CONSTANTS
   count:4
-  constant_0..N:8      one 64-bit word per entry
+  values:8 x count
 
-[FUNCTION TABLE]
+FUNCTION TABLE
   count:4
-  entry: fn_id:2  reg_count:1  param_count:1  code_offset:4  code_size:4
+  entry                { fn_id:2, reg_count:1, param_count:1, code_offset:4, code_size:4 }
 
-[CODE SECTION]
-  fn_0_bytecode  (4 bytes per instruction)
-  ...
-
-[DEBUG SECTION]  (optional)
-  source_lines:    pc → (file_id, line, col)
-  symbol_names:    function and parameter names
+CODE
+  4 bytes per instruction
 ```
 
-`device_mask`: if bit `i` is set and the host does not provide device `i`, the module refuses to load.
+A module loaded with `device_mask` bit `i` set against a host that does not provide device `i` is rejected.
 
-## 2. Instruction Layout
+## 3. Instruction Layout
 
-Every instruction is exactly 4 bytes:
+Each instruction is 4 bytes. Operands are register ids (8 bit) or immediates (8/16 bit):
 
 ```
-3-register:    [op:8] [r_a:8] [r_b:8] [r_c:8]
-reg + imm16:   [op:8] [r_a:8] [imm:16]
-imm16 only:    [op:8] [pad:8] [imm:16]
-reg+reg+imm8:  [op:8] [r_a:8] [r_b:8] [imm:8]
+[op|r_a|r_b|r_c]
+[op|r_a|imm16]
+[op|     imm16]
+[op|r_a|r_b|imm8]
 ```
 
-Values exceeding 16 bits live in the constant pool and are loaded via `pushconst`.
+Constants exceeding 16 bits live in the constant pool and are loaded with `pushconst`.
 
-## 3. Register Model
+## 4. Opcodes
 
-64 registers per frame (r0–r63), 64 bits each. Registers are reused at statement and block boundaries. Every call opens a new register window; the VM tracks base and return address internally.
+46 opcodes, `0x00`–`0x2d`. Slots `0x2e`–`0xff` reserved.
 
-Each frame maintains a mask (one u64) to track which registers hold heap handles vs. plain values.
+### 4.1 Integer arithmetic — `0x00`–`0x05`
 
-## 4. Instruction Set
-
-### 4.1 Integer Arithmetic — `0x00`–`0x05`
-
-| Op | Mnemonic | Semantics |
+| Op | Form | Semantics |
 |---|---|---|
-| `0x00` | `add r_a, r_b, r_c` | `r_a := r_b + r_c` (i64, wraps) |
-| `0x01` | `sub r_a, r_b, r_c` | `r_a := r_b − r_c` (i64, wraps) |
-| `0x02` | `mul r_a, r_b, r_c` | `r_a := r_b × r_c` (i64, wraps) |
-| `0x03` | `div r_a, r_b, r_c` | `r_a := r_b / r_c`; trap on `r_c == 0` |
-| `0x04` | `mod r_a, r_b, r_c` | `r_a := r_b % r_c`; trap on `r_c == 0` |
-| `0x05` | `neg r_a, r_b` | `r_a := −r_b` |
+| `0x00` | `add r_a, r_b, r_c` | i64, wraps |
+| `0x01` | `sub r_a, r_b, r_c` | i64, wraps |
+| `0x02` | `mul r_a, r_b, r_c` | i64, wraps |
+| `0x03` | `div r_a, r_b, r_c` | trap on `r_c == 0` |
+| `0x04` | `mod r_a, r_b, r_c` | trap on `r_c == 0` |
+| `0x05` | `neg r_a, r_b` | i64 negate |
 
-### 4.1b Float Arithmetic — Float-tagged
+### 4.2 Integer comparison — `0x06`–`0x0b`
 
-| Mnemonic | Semantics |
-|---|---|
-| `fadd r_a, r_b, r_c` | `r_a := r_b + r_c` (f64) |
-| `fsub r_a, r_b, r_c` | `r_a := r_b − r_c` (f64) |
-| `fmul r_a, r_b, r_c` | `r_a := r_b × r_c` (f64) |
-| `fdiv r_a, r_b, r_c` | `r_a := r_b ÷ r_c` (f64; IEEE) |
-| `fneg r_a, r_b` | `r_a := −r_b` (f64) |
-| `flt r_a, r_b, r_c` | `r_a := r_b < r_c` (false if either is NaN) |
-| `feq r_a, r_b, r_c` | `r_a := r_b == r_c` (false if either is NaN) |
-
-Float `>` lowers to `flt` with swapped operands. `>=` / `<=` / `!=` are unimplemented as dedicated opcodes; emit-time error or fall through to the integer comparison opcode (which compares NaN-box bit patterns, not float values — caller's responsibility to avoid).
-
-### 4.2 Integer Comparison — `0x06`–`0x0b`
-
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x06` | `eq r_a, r_b, r_c` | `r_a := r_b == r_c` |
-| `0x07` | `neq r_a, r_b, r_c` | `r_a := r_b ≠ r_c` |
-| `0x08` | `lt r_a, r_b, r_c` | signed i64 `<` |
-| `0x09` | `gt r_a, r_b, r_c` | signed i64 `>` |
-| `0x0a` | `lte r_a, r_b, r_c` | signed i64 `<=` |
-| `0x0b` | `gte r_a, r_b, r_c` | signed i64 `>=` |
-
-Result is 0 or 1. Floats use `flt` / `feq` (see 4.1b).
+`eq neq lt gt lte gte` — `r_a := r_b cmp r_c`, result 0 or 1, signed i64.
 
 ### 4.3 Bitwise — `0x0c`–`0x10`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x0c` | `and r_a, r_b, r_c` | bitwise AND |
-| `0x0d` | `or r_a, r_b, r_c` | bitwise OR |
-| `0x0e` | `xor r_a, r_b, r_c` | bitwise XOR |
-| `0x0f` | `shl r_a, r_b, r_c` | left shift (count mod 64) |
-| `0x10` | `shr r_a, r_b, r_c` | arithmetic right shift (count mod 64) |
+`and or xor shl shr` — `shr` is arithmetic; shift count taken mod 64.
 
-### 4.4 Control Flow — `0x11`–`0x16`
+### 4.4 Control flow — `0x11`–`0x16`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x11` | `jmp +off` | `pc += sext(off)` |
-| `0x12` | `jz r_a, +off` | if `r_a == 0`, `pc += sext(off)` |
-| `0x13` | `jnz r_a, +off` | if `r_a ≠ 0`, `pc += sext(off)` |
-| `0x14` | `call r_a, fn_id` | open frame for `fn_id`; result → `r_a` |
-| `0x15` | `ret r_a` | return `r_a` to caller |
-| `0x16` | `call_reg r_a, r_b` | as `call`, but fn_id read from `r_b` at runtime |
+| Op | Form |
+|---|---|
+| `0x11` | `jmp +off` |
+| `0x12` | `jz r_a, +off` |
+| `0x13` | `jnz r_a, +off` |
+| `0x14` | `call r_a, fn_id` — open new frame, result → `r_a` |
+| `0x15` | `ret r_a` — write to caller's `dest_reg`, pop frame |
+| `0x16` | `call_reg r_a, r_b` — `fn_id` read from `r_b` at runtime |
 
-### 4.5 Data Movement — `0x17`–`0x19`
+### 4.5 Data movement — `0x17`–`0x19`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x17` | `pushconst r_a, idx` | `r_a := constants[idx]` |
-| `0x18` | `copy r_a, r_b` | `r_a := r_b`; both live |
-| `0x19` | `move r_a, r_b` | `r_a := r_b`; `r_b` emptied |
+| `0x17` | `pushconst r_a, idx` — `r_a := constants[idx]` |
+| `0x18` | `copy r_a, r_b` — both live afterwards |
+| `0x19` | `move r_a, r_b` — `r_b` cleared (mask bit cleared too) |
 
 ### 4.6 Memory — `0x1a`–`0x1e`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x1a` | `ld r_a, r_b, off` | `r_a := heap[r_b + off]` |
-| `0x1b` | `st r_a, r_b, off` | `heap[r_b + off] := r_a` |
-| `0x1c` | `ldidx r_a, r_b, r_c` | `r_a := heap[r_b + r_c]` |
-| `0x1d` | `stidx r_a, r_b, r_c` | `heap[r_b + r_c] := r_a` |
-| `0x1e` | `ref r_a, r_b` | allocate 1-slot heap object; store `r_b`; pointer → `r_a` |
+| `0x1a` | `ld r_a, r_b, off` — `r_a := heap[r_b + off]` |
+| `0x1b` | `st r_a, r_b, off` — `heap[r_b + off] := r_a` |
+| `0x1c` | `ldidx r_a, r_b, r_c` |
+| `0x1d` | `stidx r_a, r_b, r_c` |
+| `0x1e` | `ref r_a, r_b` — alloc 1-slot cell holding `r_b`; pointer → `r_a` |
 
-Offsets are in 64-bit slot units.
+Offsets are in 64-bit slots.
 
 ### 4.7 Heap — `0x1f`–`0x20`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x1f` | `alloc r_a, size` | allocate `size` slots; pointer → `r_a` |
-| `0x20` | `drop r_a` | rc_dec; reclaim at zero |
+| `0x1f` | `alloc r_a, size` — up to 65 535 slots |
+| `0x20` | `drop r_a` — rc_dec; reclaim at zero |
 
-Max single allocation: 65 535 slots (≈ 512 KB). RC is synthesized by the compiler via `drop`; no explicit increment opcode.
+RC increment is implicit on assignment to a handle-bit register; only `drop` is explicit.
 
 ### 4.8 Host I/O — `0x21`–`0x22`
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x21` | `dei r_a, r_b` | `r_a := device_read(port = low16(r_b))` |
-| `0x22` | `deo r_a, r_b` | `device_write(port = low16(r_b), value = r_a)` |
+| `0x21` | `dei r_a, r_b` — read port `low16(r_b)` → `r_a` |
+| `0x22` | `deo r_a, r_b` — write `r_a` to port `low16(r_b)` |
 
-| Device ID | Device |
-|---|---|
-| `0x00` | System (exit, halt, panic) |
-| `0x10` | Console |
-| `0x20` | Screen |
-| `0x30` | Audio |
-| `0x40` | FileSystem |
-| `0x50` | Network |
-| `0x60` | Clock |
-| `0x70` | RandomSource |
-| `0xE0` | Dispatch — VM-internal, always available |
-| `0xE1` | Region — VM-internal, always available |
+### 4.9 Effect — `0x23`–`0x24`
 
-VM-internal devices (`0xE0`–`0xEF`) are handled inline by `deo` and must not appear in the module's device-mask.
+| `0x23` | `handle r_a, r_b, effect_id` — push handler frame; `r_b` is the dispatch-table handle, `r_a` reserved for arm result |
+| `0x24` | `resume r_a, r_b` — resume the continuation in `r_a`, deliver `r_b` as the effect op's return value |
 
-### 4.9 Effect Handlers — `0x23`–`0x24`
+See §7 for the full protocol.
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x23` | `handle r_a, effect_id` | push handler frame; dispatch table pointer in `r_a` |
-| `0x24` | `resume r_a` | resume continuation cell with value in `r_a` |
+### 4.10 Immediate arithmetic — `0x25`–`0x26`
 
-### 4.10 Immediate Arithmetic — `0x25`–`0x26`
+| `0x25` | `addimm r_a, r_b, imm8` — sign-extended |
+| `0x26` | `subimm r_a, r_b, imm8` — sign-extended |
 
-| Op | Mnemonic | Semantics |
-|---|---|---|
-| `0x25` | `addimm r_a, r_b, imm8` | `r_a := r_b + sext(imm8)` |
-| `0x26` | `subimm r_a, r_b, imm8` | `r_a := r_b − sext(imm8)` |
+Codegen uses these when a literal fits in `i8`.
 
-Emitted by codegen when a literal fits in `i8`; semantically equivalent to `pushconst + add/sub`.
+### 4.11 Float — `0x27`–`0x2d`
 
-### 4.11 Opcode Summary
+IEEE 754 f64.
 
-**39 opcodes**, `0x00`–`0x26`. Slots `0x27`–`0xFF` reserved.
+| `0x27` | `fadd` | `0x2a` | `fdiv` |
+| `0x28` | `fsub` | `0x2b` | `fneg r_a, r_b` |
+| `0x29` | `fmul` | `0x2c` | `flt` |
+|        |        | `0x2d` | `feq` |
 
-## 5. Calling Convention
+`flt` and `feq` return 0 / 1; both false if either operand is NaN. `>` lowers to `flt` with operands swapped. `>= <= !=` have no dedicated opcode; emit-time error.
+
+## 5. Calling Convention and Execution Loop
 
 1. Look up `fn_id` → `(reg_count, param_count, code_offset)`.
-2. Open new register window at `base += previous_reg_count`.
-3. Caller places arguments in `r0–r(param_count-1)` of the new window.
-4. `ret r_x` writes `r_x` to the caller's target register and pops the frame.
+2. `base_reg += previous reg_count`.
+3. Caller places args in `r0..r(param_count-1)` of the new window.
+4. `ret r_x` writes `r_x` to caller's `dest_reg`, pops the frame.
 
-## 6. Stability
+The VM dispatches opcodes inside the current chunk. On `call`, `ret`, or resume-induced function change, it re-fetches the new chunk and continues. Halt is signalled via `System` port `0x01` (clean exit) or `0x02` (panic).
 
-**Immutable:** opcode encodings and semantics, instruction formats, constant pool format, module header layout, device catalog.
+## 6. Effect Protocol — Dispatch device `0xE0`
 
-**Mutable:** heap object layouts, region table management, handler frame internals, register allocation strategy.
+A `handle` block installs a handler frame; effect ops compile to `DEO` / `DEI` against `0xE0`.
 
-## 7. Versioning
+| Port | Dir | Semantics |
+|---|---|---|
+| `0x00` | out | Write `(effect_id << 8) \| op_id`. VM walks the handler stack top-down, finds the matching handler, allocates a continuation cell, snapshots the suspended frame into it, then calls the arm. |
+| `0x00` | in | After lookup: arm `fn_id`, or `0xFFFF` if no handler matched. |
+| `0x01` | out | Pop the top handler frame; rc-decrement all cells it allocated. |
+| `0x02` | in | Read the handler environment from the active cell. |
+| `0x03` | out | Set the pending return-arm `fn_id` for the active handler. |
+| `0x04` | out | Set the pending return-arm environment. |
 
-Version **1.0-experimental**. New opcodes may be added in `0x27`–`0xFF`; new devices may be added. No existing semantics change.
+Continuation cell slot layout:
 
-## 8. Example
-
-```rust
-fn add(x: Int, y: Int) -> Int { x + y }
-fn main() -> Int { add(2, 3) }
+```
+[0] suspend_pc        [5] dispatch_fn_id
+[1] suspend_base      [6] dispatch_env
+[2] dest_reg          [7] regs_snapshot_slot
+[3] alive             [8] regs_count
+[4] suspend_func
 ```
 
-```c
-.constants
-  pool[0] = 2
-  pool[1] = 3
+`resume` restores the register snapshot, delivers its value as the effect op's result, and clears `alive`. A second `resume` against a consumed cell traps. Multi-shot resume is supported by cloning the snapshot before delivery.
 
-.functions
-  fn_add (id=0, regs=2, params=2):
-    add r0, r0, r1
-    ret r0
+## 7. Region Protocol — Region device `0xE1`
 
-  fn_main (id=1, regs=3, params=0):
-    pushconst r0, 0
-    pushconst r1, 1
-    call r2, 0
-    ret r2
+| Port | Dir | Semantics |
+|---|---|---|
+| `0x00` | out | Push a new region onto the region table. |
+| `0x01` | out | Pop the top region; force-free all cells recorded under it. |
+| `0x02` | out | Forget a handle: detach it from the region table (deep). |
 
-.header
-  device_mask: 0x00…   ; no devices required
-```
+## 8. Devices
+
+`dei` / `deo` are the only host bridge. Port encoding: `(device_id << 8) | port_id`.
+
+A module declares its required device ids in `device_mask`; the host rejects modules requiring devices it does not provide.
+
+Reserved namespace: `0xE0`–`0xEF` and `0xF0`–`0xFF`. User source cannot write `device_in` / `device_out` against these directly; the compiler emits them as part of effect, region, or native-call lowering.
+
+| ID | Device | Owner | Status |
+|---|---|---|---|
+| `0x00` | System | core | mandatory |
+| `0x10` | Console | core | mandatory |
+| `0x60` | Clock | core | mandatory |
+| `0x70` | Random | core | mandatory |
+| `0xE0` | Dispatch | core | mandatory (§6) |
+| `0xE1` | Region | core | mandatory (§7) |
+| `0xF0` | HostFunc | core | mandatory (§9) |
+| `0x20` | Screen | `myriad-os` | optional |
+| `0x80` | Controller | `myriad-os` | optional |
+
+Other ids are unassigned and reserved.
+
+### 8.1 System (`0x00`)
+
+| Port | Dir | Semantics |
+|---|---|---|
+| `0x00` | in | Spec version: `[major:16][minor:16][patch:32]`. |
+| `0x01` | out | Halt. Low 32 bits = exit code. |
+| `0x02` | out | Panic. Value is a string handle; host prints to stderr, halts with code 1. |
+| `0x03` | in | Module load flags. |
+
+### 8.2 Console (`0x10`)
+
+| `0x00` | in | One byte from stdin. `-1` on EOF. |
+| `0x01` | out | Low byte to stdout. |
+| `0x02` | out | Low byte to stderr. |
+| `0x03` | out | Flush stdout and stderr. |
+
+### 8.3 Clock (`0x60`)
+
+| `0x00` | in | Wall-clock milliseconds since Unix epoch. |
+| `0x01` | in | Monotonic nanoseconds. |
+| `0x02` | out | Sleep this many milliseconds (cooperative yield). |
+
+### 8.4 Random (`0x70`)
+
+| `0x00` | in | One random byte. |
+| `0x01` | in | One random `u64`. |
+| `0x02` | out | Seed the generator. |
+
+### 8.5 Screen (`0x20`) — `myriad-os`
+
+RGBA8888 framebuffer.
+
+| `0x00` | in | Width. |
+| `0x01` | in | Height. |
+| `0x02` | out | Cursor x. |
+| `0x03` | out | Cursor y. |
+| `0x04` | out | Plot RGBA pixel at cursor; cursor advances by 1 in x, wraps to next row. |
+| `0x05` | out | Fill screen with RGBA color. |
+| `0x06` | out | Present back buffer. |
+
+### 8.6 Controller (`0x80`) — `myriad-os`
+
+| `0x00` | in | Button bitmap. bits 0–7 = A, B, Select, Start, Up, Down, Left, Right. |
+| `0x01` | in | Most recent ASCII char; cleared on read. |
+
+## 9. Host Functions — HostFunc device `0xF0`
+
+A registry of host-implemented functions. The compiler routes native builtins (`__concat`, `__to_str`, `__print`, `__println`, …) through it; embedders may register more.
+
+| Port | Dir | Semantics |
+|---|---|---|
+| `0x18` | out | Push one argument onto the call's arg buffer. |
+| `0x1E` | in | Read the last call's return value. |
+| `0x1F` | out | Trigger: write the table index. Host runs the function consuming the arg buffer; result becomes readable on `0x1E`. |
+
+## 10. Sandbox Stance
+
+User code may corrupt its own behavior arbitrarily. The VM enforces a single boundary: user code cannot threaten the embedding. Worst outcome is a clean halt with an error. Host function safety is the embedding's responsibility.
+
+Out of memory halts the VM directly; there is no user recovery path.
+
+## 11. Stability
+
+Immutable: opcode encodings, instruction formats, module header layout, mandatory device port semantics.
+
+Mutable: heap object representation, region table internals, handler frame internals, register allocation strategy, optional-device port semantics.
+
+Version 1.0-experimental. New opcodes may be added in `0x2e`–`0xff`; new devices may be added. Existing semantics do not change.

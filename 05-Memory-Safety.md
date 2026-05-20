@@ -93,10 +93,12 @@ effect ext { op ask(q: String) -> String }
 let name = handle build() {
   return s   => s,                       // ok: s escapes outward → bound to `name`
   ext.ask q  => resume(lookup(q)),       // ok: lookup(q) escapes back into `build` at the ask site
-  ext.ask _  => break "fallback",        // ok: "fallback" exits the handle → bound to `name`
+  ext.ask _  => throw "fallback",        // ok: aborts the handle with an exception
   // missing terminator                  // ERROR: leaks continuation
 };
 ```
+
+Every effect arm body must terminate with `resume`, `return`, or `throw` on every path. `break` is reserved for loop bodies and is not a valid arm terminator.
 
 3. The third is not a real escape. A user may **copy** values from the inner to allow outer region access. Primitives bit-copy; move types require an explicit `.clone()`.
 

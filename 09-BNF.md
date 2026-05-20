@@ -318,6 +318,13 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
 <resume-expr>     ::= 'resume' '(' <expr>? ')'
 ```
 
+#### Semantic constraints (not enforced by grammar)
+
+- `<break-expr>` and `<continue-expr>` are only valid inside the body of a `<for-expr>`, `<while-expr>`, or `<loop-expr>`. Using them elsewhere — including a handler arm body — is a type error.
+- A non-return `<handle-arm>` body (effect arm) must terminate with `<resume-expr>`, `<return-expr>`, or `<throw-expr>` on every control-flow path. Falling through leaks the captured continuation.
+- `<resume-expr>` is only valid inside a non-return handler arm body.
+- `<throw-expr>` requires the enclosing function to declare an `exn<T>` effect whose `T` matches the thrown value's type.
+
 ### 11 Pattern
 
 ```bnf
