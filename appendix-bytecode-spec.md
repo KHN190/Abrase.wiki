@@ -1,49 +1,60 @@
 # Polka / Myriad Spec
 
-Polka is the bytecode. Myriad is the runtime. The compiler emits Polka modules (`.pk`); any conforming Myriad host can load and execute them.
+Polka is the bytecode. Myriad is the runtime. The compiler emits Polka **cartridges** (`.pk`); any conforming Myriad host can load and execute them.
 
 This file is the single source of truth for both bytecode and runtime behavior.
+
+## VM Spec Sheet
+
+- registers per frame: **64** (handle-mask fits in one `u64`)
+- max alloc per cell: **65 535** slots (u16 size operand)
+- max constants per fn: **65 535** (u16 index)
+- max functions per cart: **65 535** (u16 `fn_id`)
+- heap slot space: **2^24**
+- heap generations per slot: **2^24**
+- instruction width: **4 bytes**
 
 ## 1. Data Model
 
 - **Value**: untagged `u64`. Type is implied by the opcode and by mask bits maintained alongside.
-- **Frame**: `{func_id, ip, base_reg, dest_reg, mask:u64}`. 64 registers per frame. `mask` marks which registers hold heap handles.
+- **Frame**: `{func_id, ip, base_reg, dest_reg, mask:u64}`. 64 registers per frame; `mask` marks which registers hold heap handles.
 - **Cell**: heap object `{rc, mask:[u64], slots:[u64]}`. Continuation and snapshot cells are normal cells with documented slot layouts; not separate types.
 - **Region table**: stack of regions; each region records cells allocated under it. Popping a region force-frees them.
-- **Handler stack**: independent from the call stack. Each element: `{effect_id, dispatch_table_ptr, region_id, cell_slot, pending_return_arm?}`.
+- **Handler stack**: independent of the call stack. Each element: `{effect_id, dispatch_table_ptr, region_id, cell_slot, pending_return_arm?}`.
 
 Sentinels: `HANDLE_NONE` (null handle), `0xFFFF` (dispatch no-match).
 
-## 2. Module Format (`.pk`)
+## 2. Cartridge Format (`.pk`)
+
+A cart is a packed byte stream of four parts in fixed order. No section offsets — each part is count-prefixed, and the next part begins immediately after.
 
 ```
-HEADER (40 bytes)
+HEADER (8 bytes)
   magic:4              0xECFF00EC
   version:2            0x0100
   flags:2
-  device_mask:32       one bit per device id; checked at load
-  const_offset:4
-  fn_table_offset:4
-  code_offset:4
-  debug_offset:4       0 if absent
-
-CONSTANTS
-  count:4
-  values:8 x count
 
 FUNCTION TABLE
   count:4
-  entry                { fn_id:2, reg_count:1, param_count:1, code_offset:4, code_size:4 }
+  entry                { fn_id:2, reg_count:1, param_count:1, code_offset:4 }
+
+DATA POOL
+  count:4
+  values:8 x count     scalar literals and string-pool handles; handle-typed
+                       entries are resolved into heap allocations by the loader
 
 CODE
-  4 bytes per instruction
+  4 bytes per instruction; each function's slice is determined from its
+  code_offset and the next entry's code_offset (or end-of-cart)
 ```
 
-A module loaded with `device_mask` bit `i` set against a host that does not provide device `i` is rejected.
+Debug information lives in a sidecar `.pkd` file and is not part of the cartridge.
+
+There is no load-time device gate. A `DEI` / `DEO` against an absent device traps at execution time.
 
 ## 3. Instruction Layout
 
-Each instruction is 4 bytes. Operands are register ids (8 bit) or immediates (8/16 bit):
+Each instruction is 4 bytes. Operands are register ids (8-bit) or immediates (8/16-bit):
 
 ```
 [op|r_a|r_b|r_c]
@@ -52,7 +63,7 @@ Each instruction is 4 bytes. Operands are register ids (8 bit) or immediates (8/
 [op|r_a|r_b|imm8]
 ```
 
-Constants exceeding 16 bits live in the constant pool and are loaded with `pushconst`.
+Constants exceeding 16 bits live in the DATA POOL and are loaded with `pushconst`.
 
 ## 4. Opcodes
 
@@ -90,7 +101,7 @@ Constants exceeding 16 bits live in the constant pool and are loaded with `pushc
 
 ### 4.5 Data movement — `0x17`–`0x19`
 
-| `0x17` | `pushconst r_a, idx` — `r_a := constants[idx]` |
+| `0x17` | `pushconst r_a, idx` — `r_a := DATA_POOL[idx]` |
 | `0x18` | `copy r_a, r_b` — both live afterwards |
 | `0x19` | `move r_a, r_b` — `r_b` cleared (mask bit cleared too) |
 
@@ -118,10 +129,10 @@ RC increment is implicit on assignment to a handle-bit register; only `drop` is 
 
 ### 4.9 Effect — `0x23`–`0x24`
 
-| `0x23` | `handle r_a, r_b, effect_id` — push handler frame; `r_b` is the dispatch-table handle, `r_a` reserved for arm result |
+| `0x23` | `handle r_b, effect_id` — push handler frame; `r_b` is the dispatch-table handle |
 | `0x24` | `resume r_a, r_b` — resume the continuation in `r_a`, deliver `r_b` as the effect op's return value |
 
-See §7 for the full protocol.
+See §6 for the full protocol.
 
 ### 4.10 Immediate arithmetic — `0x25`–`0x26`
 
@@ -185,25 +196,21 @@ Continuation cell slot layout:
 
 ## 8. Devices
 
-`dei` / `deo` are the only host bridge. Port encoding: `(device_id << 8) | port_id`.
+`dei` / `deo` are the only host bridge. Port encoding: `(device_id << 8) | port_id` — the 16-bit port space is a flat address space.
 
-A module declares its required device ids in `device_mask`; the host rejects modules requiring devices it does not provide.
+Reserved namespace: `0xE0`–`0xEF` and `0xF0`–`0xFF`. User source cannot `device_in` / `device_out` against these directly; the compiler emits them as part of effect, region, or native-call lowering.
 
-Reserved namespace: `0xE0`–`0xEF` and `0xF0`–`0xFF`. User source cannot write `device_in` / `device_out` against these directly; the compiler emits them as part of effect, region, or native-call lowering.
+The device id space is laid out as a stable map:
 
-| ID | Device | Owner | Status |
-|---|---|---|---|
-| `0x00` | System | core | mandatory |
-| `0x10` | Console | core | mandatory |
-| `0x60` | Clock | core | mandatory |
-| `0x70` | Random | core | mandatory |
-| `0xE0` | Dispatch | core | mandatory (§6) |
-| `0xE1` | Region | core | mandatory (§7) |
-| `0xF0` | HostFunc | core | mandatory (§9) |
-| `0x20` | Screen | `myriad-os` | optional |
-| `0x80` | Controller | `myriad-os` | optional |
+```
+0x00 System      0x60 Clock         0xE0 Dispatch    [core]
+0x10 Console     0x70 Random        0xE1 Region      [core]
+0x20 Screen*     0x80 Controller*   0xF0 HostFunc    [core]
+```
 
-Other ids are unassigned and reserved.
+`*` provided by the `myriad-os` crate (optional). Core devices are mandatory and live in `myriad`. Other ids are unassigned.
+
+A `dei` / `deo` against an absent device traps at execution time.
 
 ### 8.1 System (`0x00`)
 
@@ -268,7 +275,7 @@ Out of memory halts the VM directly; there is no user recovery path.
 
 ## 11. Stability
 
-Immutable: opcode encodings, instruction formats, module header layout, mandatory device port semantics.
+Immutable: opcode set and encoding, instruction formats, cartridge header layout, mandatory device port semantics.
 
 Mutable: heap object representation, region table internals, handler frame internals, register allocation strategy, optional-device port semantics.
 
