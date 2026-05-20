@@ -1,0 +1,114 @@
+# 5. Memory Safety
+
+Abrase ensures memory safety at language level. It ensures no undefined behavior and is leak-free.
+
+## Ownership Modes
+
+Every value's mode is inferred from its type.
+
+* **copy** — primitives (`Int`, `Float`, `Bool`, `Char`, `Unit`). Bitwise duplicated at every use; source stays live.
+* **move** — strings, arrays, records, variants, closures. Ownership transfers at assignment or call; source is invalidated.
+* **share** — `Shared<T>`. Ref-counted; free when ref counts to zero.
+
+```rust
+let n = 42;
+let m = n;          // copy; n still live
+
+let s = "hello";
+consume(s);         // move; s unusable after this line
+
+region {
+  let a = Shared(1);
+  let b = a.clone();  // rc = 2
+}                     // both freed at region exit
+```
+
+Drop happens at **last use**, not scope end. The compiler tracks this and emits `Drop` at the right point.
+
+## Borrows
+
+`&T` is a raw pointer scoped to a `region` block. It does not affect refcount — validity is enforced entirely at compile time. `fn` bodies and handler arm bodies are implicit regions.
+
+Reference rules inside a region: many `&T` XOR one `&mut T` XOR move.
+
+```rust
+fn summarize(xs: &Array<Int>) -> Int { ... }
+
+let arr = [1, 2, 3];
+region {
+  let total = summarize(&arr);  // borrow; no refcount change
+}
+// arr still owned here
+```
+
+Statement-position blocks and loop bodies are implicit regions: no reference may leave them. See below.
+
+## Regions
+
+A region is a lexical lifetime scope. On entry the VM calls `region_push`, opening a new allocation scope — every subsequent `Alloc` is recorded in the region's slot list. On exit `region_pop` iterates that list and calls `force_free` on every slot.
+
+**Force-free** bypasses refcount entirely. This is sound because the typechecker has already proven no live reference to any slot in the region escapes the region boundary. As a side effect, **rc cycles cannot leak** — the region pop reclaims them regardless of rc.
+
+Implicit regions (no user syntax):
+
+* `fn` body — push on entry, pop on return
+* handler arm body — push on arm entry, pop after `resume` or arm exit
+* statement-position block, loop body
+
+Regions inner pops before outer. Every allocation lives inside some region; the root region is `main`'s implicit fn body.
+
+An **escape-barrier** is set on each region; compiler rejects any reference that would outlive the block.
+
+```rust
+region outer {
+  let x = Shared(1);
+  region inner {
+    let y = Shared(2);
+  }              // region_pop inner: force_free y
+}                // region_pop outer: force_free x
+```
+
+## Escape Rules
+
+What if a region does need to reference resources from the inner? We reserved three escape routes for the need:
+
+1. **Move-typed region.** A region may return a move value and transfer ownership to the outer scope. `Shared<T>` and `&T` are statically rejected from the result.
+
+```rust
+let rec = region { Point { x: 1, y: 2 } };   // ok: Point moves out
+let h   = region { Shared(42) };              // ERROR: Shared cannot escape
+let r   = region { &arr };                    // ERROR: &T cannot escape
+```
+
+2. An effect **handler**. A value may return from a matched arm; 1) the compiler ensures for every `eff.op(..)` in the program, a matching handler is installed; 2) The handler cannot be stale at runtime for its capture cannot outlive it.
+
+The second holds because a capture is a continuation cell (`cont`); a `cont` may only be entered through its own handler; a handler maintains a list of `cont` captured under itself; a handler lives on stack and takes care of its own lifecycle.
+
+At last, `main()` must be pure. Every side effect including escape-carries must be handled.
+
+```rust
+effect ext { op ask(q: String) -> String }
+
+let name = handle build() {
+  return s   => s,                       // ok: s escapes outward → bound to `name`
+  ext.ask q  => resume(lookup(q)),       // ok: lookup(q) escapes back into `build` at the ask site
+  ext.ask _  => break "fallback",        // ok: "fallback" exits the handle → bound to `name`
+  // missing terminator                  // ERROR: leaks continuation
+};
+```
+
+3. The third is not a real escape. A user may **copy** values from the inner to allow outer region access. Primitives bit-copy; move types require an explicit `.clone()`.
+
+```rust
+let n = region { 1 + 2 };                     // ok: Int bit-copies
+let p = region { make_point().clone() };      // ok: explicit deep copy
+
+region {
+  let s = Shared(1);
+  let f = || *s;                              // ERROR: closure cannot capture Shared
+}
+```
+
+The borrow-barrier error message is: *"Borrow 'x' is live across '…'; move it into the current region or drop it before the call."*
+
+For implementation details, look into `HandlerFrame`.
