@@ -45,7 +45,7 @@ Statement-position blocks and loop bodies are implicit regions: no reference may
 
 ## Regions
 
-A region is a lexical lifetime scope. On entry the VM calls `region_push`, opening a new allocation scope — every subsequent `Alloc` is recorded in the region's slot list. On exit `region_pop` iterates that list and calls `force_free` on every slot.
+A region is a lexical lifetime scope. On entry the VM calls `region_push`, opening a new allocation scope — every subsequent `Alloc` is recorded in the region's slot list (native function is exception). On exit `region_pop` iterates that list and calls `force_free` on every slot.
 
 **Force-free** bypasses refcount entirely. This is sound because the typechecker has already proven no live reference to any slot in the region escapes the region boundary. As a side effect, **rc cycles cannot leak** — the region pop reclaims them regardless of rc.
 
@@ -99,6 +99,24 @@ let name = handle build() {
 ```
 
 Every effect arm body must terminate with `resume`, `return`, or `throw` on every path. `break` is reserved for loop bodies and is not a valid arm terminator.
+
+Since an effect arm allows returning a closure, a closure must be memory side-effect-free:
+
+- References `&T` and `Shared<T>` from an enclosing region are rejected.
+- `let mut x` is rejected for non-move closures, allowed for `move |...|`, which transfers ownership.
+
+```rust
+  fn make_lookup() -> () -> Int {
+    let mut keys = [1, 2, 3];
+    keys[0] = 10;                 // outer can mutate
+    move || keys[0]               // ok: move ownership to closure
+  }
+
+  fn bad() -> () -> Int {
+    let mut keys = [1, 2, 3];
+    || keys[0]                    // ERROR: outer own keys
+  }
+```
 
 3. The third is not a real escape. A user may **copy** values from the inner to allow outer region access. Primitives bit-copy; move types require an explicit `.clone()`.
 
