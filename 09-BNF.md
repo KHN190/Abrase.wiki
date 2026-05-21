@@ -265,9 +265,12 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
 
 <variant-expr>    ::= <qualified-name> ('(' <expr-list>? ')')?
 
-<closure-expr>    ::= 'move'? '|' <closure-params>? '|'
+<closure-expr>    ::= 'move'? <closure-head>
                       ('->' <effect-set>? <type>)?
                       <closure-body>
+
+<closure-head>    ::= '||'
+                    | '|' <closure-params>? '|'
 
 <closure-params>  ::= <closure-param> (',' <closure-param>)*
 

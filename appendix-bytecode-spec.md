@@ -23,26 +23,22 @@ Sentinels: `HANDLE_NONE` (null handle), `0xFFFF` (dispatch no-match).
 A cart is a packed byte stream of four parts in fixed order. No section offsets — each part is count-prefixed, and the next part begins immediately after.
 
 ```
-HEADER (8 bytes)
+HEADER (12 bytes)
   magic:4              0xECFF00EC
   version:2            0x0100
   flags:2
+  entry_fn_id:4
 
 FUNCTION TABLE
   count:4
-  entry                { fn_id:2, reg_count:1, param_count:1, code_offset:4 }
+  entry                { kind:1, ... per-kind fields, see Wire-Format appendix }
 
-DATA POOL
-  count:4
-  values:8 x count     scalar literals and string-pool handles; handle-typed
-                       entries are resolved into heap allocations by the loader
-
-CODE
-  4 bytes per instruction; each function's slice is determined from its
-  code_offset and the next entry's code_offset (or end-of-cart)
+PAYLOADS (per function, in table order)
+  Bytecode:  constants, const handle-mask, string pool, code
+  Native:    UTF-8 import name
 ```
 
-Debug info lives in a sidecar `.pkd` file, not in the cart. There is no load-time device gate; `DEI`/`DEO` against an absent device traps at execution time.
+All multi-byte integers are little-endian. Exact byte-level encoding of each function entry and each opcode lives in `Appendix-Wire-Format.md`. Debug info lives in a sidecar `.pkd` file, not in the cart. There is no load-time device gate; `DEI`/`DEO` against an absent device traps at execution time.
 
 ## 3. Instruction Layout
 
@@ -236,7 +232,7 @@ Out of memory halts the VM directly; there is no user recovery path.
 
 ## 11. Extending Myriad
 
-Anything beyond pure computation is layered in by an **extension**: a host may register additional imports and may invoke exports. Imports register through `register_native(name, fn)` + `register_host_fn(decl)`; an unregistered name causes `unresolved import: <name>` at load time.
+Anything beyond pure computation is an **extension**: a host may register additional imports and may invoke exports. Imports register through `register_native(name, fn)` + `register_host_fn(decl)`; an unregistered name causes `unresolved import: <name>` at load time.
 
 A portable extension is defined by a separate spec fixing a namespace, each import's signature and semantics, expected exports, and normalization rules so different backends implement it uniformly. Carts that touch no extension run on a bare core host.
 
