@@ -12,7 +12,7 @@ This file is the single source of truth for both bytecode and runtime behavior.
 
 - **Value**: untagged `u64`. Type is implied by the opcode and by mask bits maintained alongside.
 - **Frame**: `{func_id, ip, base_reg, dest_reg, mask:u64}`. 64 registers per frame; `mask` marks which registers hold heap handles.
-- **Cell**: heap object holding `N` `u64` slots, each tagged value-or-handle. Reference-counted, with a generation counter so freed-then-reused slots can be distinguished. Continuation and snapshot cells are normal cells with documented slot layouts.
+- **Cell**: heap object holding `N` `u64` slots, each tagged value-or-handle. The per-slot tag is maintained by the VM alongside the cell and is **not** addressable through `ld` / `st` — `alloc` zero-initialises both data and tags; subsequent writes maintain the tag automatically from the writing register's handle bit. Reference-counted, with a generation counter so freed-then-reused slots can be distinguished. Continuation and snapshot cells are normal cells with documented slot layouts.
 - **Region stack**: stack of regions; each region records cells allocated under it. Popping a region force-frees them.
 - **Handler stack**: independent of the call stack. Each element binds one active `handle` block — its effect id, dispatch table, most-recent continuation cell, and pending return arm (if any).
 
@@ -119,8 +119,8 @@ RC increment is implicit on assignment to a handle-bit register; only `drop` is 
 
 ### 4.9 Effect — `0x23`–`0x24`
 
-| `0x23` | `handle r_b, effect_id` — push handler frame; `r_b` is the dispatch-table handle |
-| `0x24` | `resume r_a, r_b` — resume the continuation in `r_a`, deliver `r_b` as the effect op's return value |
+| `0x23` | `handle r_a, effect_id` — push handler frame; `r_a` holds the dispatch-table handle |
+| `0x24` | `resume r_a, r_b` — resume the active handler's pending continuation; deliver `r_b` as the effect op's result; the body's eventual final return value will land in `r_a` of this arm's window |
 
 See §6 for the full protocol.
 
@@ -159,31 +159,39 @@ The VM dispatches opcodes inside the current chunk. On `call`, `ret`, or resume-
 
 A `handle` block installs a handler frame; effect ops compile to a fixed `DEO`/`DEI` sequence against `0xE0`. The cart never touches the handler stack directly.
 
-### 6.1 Ports
+### 6.1 Handler frame, body, and continuation
+
+`handle r_a, effect_id` pushes a handler frame onto the handler stack. The **body** of the handler is the call frame opened by the next `call` / `call_reg` executed after `handle` — the first such frame, while this handler is on top, is recorded as that handler's body frame.
+
+An effect op is compiled inline into the body: the `DEO 0xE000` does **not** suspend the body frame in the call-stack sense. The body keeps the same frame on the call stack; what it loses is the register state at the DEO site, which the VM saves into a fresh **continuation cell** before the arm is called. The "suspended computation" referred to elsewhere is the body frame, whose place in the call stack is preserved naturally — the arm runs *under* it via `call_reg`, and the call-stack already remembers where to return.
+
+The continuation cell is therefore opaque: it carries only the register snapshot, the resolved `(arm_fn_id, env)` for the next lookup ports, and a *consumed* flag. There is no resume-PC field; the resume point is the natural return-point of the arm's `call_reg` in the body. User code never observes the cell directly.
+
+### 6.2 Ports
 
 | Port | Dir | Semantics |
 |---|---|---|
-| `0x00` | out | Write `(effect_id<<8) \| op_id`. VM walks handlers top-down for a matching `effect_id`, snapshots the suspended frame into a fresh continuation cell, resolves `(arm_fn_id, env)` from that handler's dispatch table. **The arm is not invoked here.** |
+| `0x00` | out | Write `(effect_id<<8) \| op_id`. VM walks handlers top-down for a matching `effect_id`, snapshots the body's register window into a fresh continuation cell (attached to the matching handler frame), resolves `(arm_fn_id, env)` from that handler's dispatch table. **The arm is not invoked here.** |
 | `0x00` | in | The resolved arm `fn_id`, or `0xFFFF` (`DISPATCH_NO_MATCH`) if no handler matched. |
 | `0x01` | out | Pop the top handler frame; reclaim every continuation cell it owned. Value ignored. |
 | `0x02` | in | The resolved arm env (handle or 0). |
 | `0x03` | out | Set the active handler's pending return-arm `fn_id`. |
 | `0x04` | out | Set the active handler's pending return-arm env. |
 
-Port `0x00 in` and `0x02 in` reflect the most-recent lookup; they are only meaningful inside the codegen sequence in §6.3.
+Port `0x00 in` and `0x02 in` reflect the most-recent lookup; they are only meaningful inside the codegen sequence in §6.4.
 
-### 6.2 Dispatch table
+### 6.3 Dispatch table
 
-`handle r_b, effect_id`: `r_b` is a heap handle to a cell of `2 * n_ops` slots, one `(arm_fn_id, env)` pair per op:
+`handle r_a, effect_id`: `r_a` holds a heap handle to a cell of `2 * n_ops` slots, one `(arm_fn_id, env)` pair per op:
 
 ```
 slot[2*i    ] = arm_fn_id_i   (u16 in the low bits; 0xFFFF = no entry)
 slot[2*i + 1] = env_i         (handle or value)
 ```
 
-A lookup index past the table, or an `arm_fn_id` outside `0..=0xFFFF`, yields `DISPATCH_NO_MATCH` and the walker continues outward. `HANDLE_NONE` for `r_b` installs a handler whose entries are all empty.
+A lookup index past the table, or an `arm_fn_id` outside `0..=0xFFFF`, yields `DISPATCH_NO_MATCH` and the walker continues outward. `HANDLE_NONE` for `r_a` installs a handler whose entries are all empty.
 
-### 6.3 Codegen sequence for an effect-op call
+### 6.4 Codegen sequence for an effect-op call
 
 ```
 pushconst   key_reg, (effect_id<<8) | op_id
@@ -198,7 +206,9 @@ pushconst   ret_env_reg, 0             ; placeholder; meaningful only on the
 call_reg    dest_reg, fn_reg
 ```
 
-### 6.4 Arm calling convention
+The `call_reg`'s `dest_reg` is the register that receives the effect op's result — either the arm's return value (if the arm returns without resuming) or the value delivered by `resume` (if the arm resumes).
+
+### 6.5 Arm calling convention
 
 Arms are ordinary bytecode functions; the window the arm sees:
 
@@ -208,11 +218,13 @@ r1 = k_or_ret_env    (0 for op arms; the return-arm env on the return-arm path)
 r2..r(2+nargs-1)     (user args of the effect op, in source order)
 ```
 
-While the arm runs the handler frame is still on the stack. The arm may `resume` the suspended computation (§6.6) or return normally — a normal return abandons the continuation, and its return value flows through ordinary `ret` to the original `call_reg`'s `dest_reg`.
+The arm receives **no explicit continuation handle**: the continuation it can resume is implicit — the most-recent unconsumed cell on the active handler frame, allocated by the `DEO 0xE000` that brought the arm here. (Nested handle blocks under the same arm push a deeper handler frame, so "active handler" remains unambiguous.)
 
-### 6.5 Return arm
+While the arm runs the handler frame is still on the stack. The arm may `resume` the suspended body (§6.6) or return normally — a normal return abandons the continuation, and its value flows through ordinary `ret` to the body's `call_reg` `dest_reg`.
 
-When the body of a handle block returns normally (no effect raised, or an arm returned without resuming), the return value is **rerouted** into the handler's pending return arm instead of the caller's `dest_reg`. The return arm receives:
+### 6.6 Return arm
+
+When the **body** frame (§6.1) returns normally — either because no effect was raised, or because an arm returned without resuming — the return value is **rerouted** into the handler's pending return arm instead of the caller's `dest_reg`. The same routing applies to any arm-continuation frame rooted in that body (see §6.7). The return arm receives:
 
 ```
 r0 = pending_return_arm_env
@@ -220,11 +232,13 @@ r1 = 0
 r2 = body's return value
 ```
 
-Its own return value flows to the original caller of the handle block. The return arm emits `DEO 0x01` to pop the handler frame.
+Its own return value flows to the original caller of the handle block. The return arm is responsible for emitting `DEO 0x01` to pop the handler frame before it returns.
 
-### 6.6 `resume` and single-shot
+### 6.7 `resume` and single-shot
 
-`resume r_a, r_b`: restart the suspended frame referenced by the active handler's most-recent continuation cell, delivering `r_b` as the effect op's result. The continuation is marked consumed; a second `resume` against the same continuation traps.
+`resume r_a, r_b`: restart the active handler's pending continuation (the cell allocated by the most-recent `DEO 0xE000`). `r_b` is delivered to the body's `call_reg` `dest_reg` as the effect op's result, the body resumes execution from the instruction after that `call_reg`, and the cell is marked consumed. A second `resume` against the same continuation traps.
+
+`r_a` is **not** a continuation handle (the active continuation is implicit). It names the register in the arm's own window where the body's eventual final value will land — when the body later runs to completion (or itself returns into a return arm), the result is delivered into this arm-continuation's `r_a` and the arm resumes after the `resume` instruction.
 
 The current core is single-shot — no port or opcode clones a continuation. A future revision may add multi-shot through a new port without changing existing semantics.
 
