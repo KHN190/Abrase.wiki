@@ -109,9 +109,9 @@ Each instruction is exactly 4 bytes: an opcode byte followed by 3 operand bytes.
 | 0x11 | jmp            | 0      | imm_lo | imm_hi | imm = signed i16 (LE)          |
 | 0x12 | jz             | r_a    | imm_lo | imm_hi | branch if r_a == 0             |
 | 0x13 | jnz            | r_a    | imm_lo | imm_hi | branch if r_a != 0             |
-| 0x14 | call           | r_a    | id_lo  | id_hi  | fn_id is u16 (LE)              |
-| 0x15 | ret            | r_a    | 0      | 0      |                                |
-| 0x16 | call_reg       | r_a    | r_b    | 0      | fn_id read from r_b at runtime |
+| 0x14 | call           | r_a    | id_lo  | id_hi  | r_a = result dest; fn_id u16 LE |
+| 0x15 | ret            | r_a    | 0      | 0      | r_a = return value             |
+| 0x16 | call_reg       | r_a    | r_b    | 0      | r_a = result dest; r_b = fn_id |
 | 0x17 | pushconst      | r_a    | idx_lo | idx_hi | idx is u16 (LE)                |
 | 0x18 | copy           | r_a    | r_b    | 0      |                                |
 | 0x19 | move           | r_a    | r_b    | 0      |                                |
@@ -119,22 +119,22 @@ Each instruction is exactly 4 bytes: an opcode byte followed by 3 operand bytes.
 | 0x1b | st             | r_a    | r_b    | off    | off is u8                      |
 | 0x1c | ldidx          | r_a    | r_b    | r_c    |                                |
 | 0x1d | stidx          | r_a    | r_b    | r_c    |                                |
-| 0x1e | ref            | r_a    | r_b    | 0      |                                |
-| 0x1f | alloc          | r_a    | sz_lo  | sz_hi  | size in slots, u16 (LE)        |
-| 0x20 | drop           | r_a    | 0      | 0      |                                |
-| 0x21 | dei            | r_a    | r_b    | 0      | r_b holds port                 |
-| 0x22 | deo            | r_a    | r_b    | 0      | r_b holds port                 |
-| 0x23 | handle         | r_a    | eid_lo | eid_hi | effect_id is u16 (LE)          |
-| 0x24 | resume         | r_a    | r_b    | 0      |                                |
-| 0x25 | addimm         | r_a    | r_b    | imm    | imm is signed i8               |
-| 0x26 | subimm         | r_a    | r_b    | imm    | imm is signed i8               |
-| 0x27 | fadd           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x28 | fsub           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x29 | fmul           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x2a | fdiv           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x2b | fneg           | r_a    | r_b    | 0      | IEEE 754 f64                   |
-| 0x2c | flt            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
-| 0x2d | feq            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
+| 0x1e | alloc          | r_a    | sz_lo  | sz_hi  | size in slots, u16 (LE)        |
+| 0x1f | drop           | r_a    | 0      | 0      |                                |
+| 0x20 | dei            | r_a    | r_b    | 0      | r_b holds port                 |
+| 0x21 | deo            | r_a    | r_b    | 0      | r_b holds port                 |
+| 0x22 | handle         | r_a    | eid_lo | eid_hi | r_a = dispatch table; effect_id u16 LE |
+| 0x23 | resume         | r_a    | r_b    | 0      | r_a = arm-side dest; r_b = delivered value |
+| 0x24 | addimm         | r_a    | r_b    | imm    | imm is signed i8               |
+| 0x25 | subimm         | r_a    | r_b    | imm    | imm is signed i8               |
+| 0x26 | fadd           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
+| 0x27 | fsub           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
+| 0x28 | fmul           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
+| 0x29 | fdiv           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
+| 0x2a | fneg           | r_a    | r_b    | 0      | IEEE 754 f64                   |
+| 0x2b | flt            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
+| 0x2c | feq            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
+| 0x2d | raise          | r_a    | r_b    | r_c    | r_a = result dest; r_b = key reg; r_c = first user-arg reg |
 
 Opcodes `0x2e`–`0xff` are reserved; encountering one is a load-time error.
 
@@ -147,7 +147,7 @@ A conforming loader rejects a cart that:
 - has wrong magic or version,
 - declares `entry_fn_id` ≥ `count` of the function table,
 - declares a Bytecode entry whose `reg_count > 64`,
-- contains an unknown opcode byte (`0x2e`–`0xff`),
+- contains a reserved opcode byte (`0x2e`–`0xff`),
 - runs past end-of-cart while reading a payload,
 - has a `const_mask` bit `i` set while `constants[i]` ≥ `string_count` (handle-flagged constant points past the string pool — includes the `string_count == 0` case),
 - references a native by name that the host has not registered.
