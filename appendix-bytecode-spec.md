@@ -12,9 +12,9 @@ This file is the single source of truth for both bytecode and runtime behavior.
 
 - **Value**: untagged `u64`. Type is implied by the opcode and by mask bits maintained alongside.
 - **Frame**: `{func_id, ip, base_reg, dest_reg, mask:u64}`. 64 registers per frame; `mask` marks which registers hold heap handles.
-- **Cell**: heap object `{rc, mask:[u64], slots:[u64]}`. Continuation and snapshot cells are normal cells with documented slot layouts; not separate types.
+- **Cell**: heap object holding `N` `u64` slots, each tagged value-or-handle. Reference-counted, with a generation counter so freed-then-reused slots can be distinguished. Continuation and snapshot cells are normal cells with documented slot layouts.
 - **Region stack**: stack of regions; each region records cells allocated under it. Popping a region force-frees them.
-- **Handler stack**: independent of the call stack. Each element: `{effect_id, dispatch_table_ptr, region_id, cell_slot, pending_return_arm?}`.
+- **Handler stack**: independent of the call stack. Each element binds one active `handle` block — its effect id, dispatch table, most-recent continuation cell, and pending return arm (if any).
 
 Sentinels: `HANDLE_NONE` (null handle), `0xFFFF` (dispatch no-match).
 
@@ -22,7 +22,7 @@ Sentinels: `HANDLE_NONE` (null handle), `0xFFFF` (dispatch no-match).
 
 A cart is a packed byte stream of four parts in fixed order. No section offsets — each part is count-prefixed, and the next part begins immediately after.
 
-```
+```h
 HEADER (12 bytes)
   magic:4              0xECFF00EC
   version:2            0x0100
@@ -38,7 +38,7 @@ PAYLOADS (per function, in table order)
   Native:    UTF-8 import name
 ```
 
-All multi-byte integers are little-endian. Exact byte-level encoding of each function entry and each opcode lives in `Appendix-Wire-Format.md`. Debug info lives in a sidecar `.pkd` file, not in the cart. There is no load-time device gate; `DEI`/`DEO` against an absent device traps at execution time.
+All multi-byte integers are little-endian. Exact byte-level encoding of each function entry and each opcode lives in `Appendix-Wire-Format.md`. Debug info lives in a sidecar `.pkd` file. There is no load-time device gate; `DEI`/`DEO` against an absent device traps at execution time.
 
 ## 3. Instruction Layout
 
@@ -87,6 +87,8 @@ Constants exceeding 16 bits live in the DATA POOL and are loaded with `pushconst
 | `0x15` | `ret r_a` — write to caller's `dest_reg`, pop frame |
 | `0x16` | `call_reg r_a, r_b` — `fn_id` read from `r_b` at runtime |
 
+`+off` is relative to the **next** instruction (PC after the branch). `off == 0` falls through.
+
 ### 4.5 Data movement — `0x17`–`0x19`
 
 | `0x17` | `pushconst r_a, idx` — `r_a := DATA_POOL[idx]` |
@@ -101,7 +103,7 @@ Constants exceeding 16 bits live in the DATA POOL and are loaded with `pushconst
 | `0x1d` | `stidx r_a, r_b, r_c` |
 | `0x1e` | `ref r_a, r_b` — alloc 1-slot cell holding `r_b`; pointer → `r_a` |
 
-Offsets are in 64-bit slots.
+Offsets are in 64-bit slots; offset 0 is the first slot. A handle is an opaque `u64`; `HANDLE_NONE = u64::MAX`. Rc and generation are not addressable through `ld` / `st`.
 
 ### 4.7 Heap — `0x1f`–`0x20`
 
@@ -147,40 +149,96 @@ IEEE 754 f64.
 3. Caller places args in `r0..r(param_count-1)` of the new window.
 4. `ret r_x` writes `r_x` to caller's `dest_reg`, pops the frame.
 
+**Native calls** (`call` / `call_reg` against a Native chunk) run synchronously: arg passing is identical to bytecode (a new window after the caller's), the result lands in the caller's `dest_reg`, and control returns to the next instruction with no observable frame transition.
+
+**`ret` from the entry frame** halts the VM cleanly; the returned value is the program result. `System.0x01` is the explicit-halt equivalent.
+
 The VM dispatches opcodes inside the current chunk. On `call`, `ret`, or resume-induced function change, it re-fetches the new chunk and continues. Halt is signalled via `System` port `0x01` (clean exit) or `0x02` (panic).
 
 ## 6. Effect Protocol — Dispatch device `0xE0`
 
-A `handle` block installs a handler frame; effect ops compile to `DEO` / `DEI` against `0xE0`.
+A `handle` block installs a handler frame; effect ops compile to a fixed `DEO`/`DEI` sequence against `0xE0`. The cart never touches the handler stack directly.
+
+### 6.1 Ports
 
 | Port | Dir | Semantics |
 |---|---|---|
-| `0x00` | out | Write `(effect_id << 8) \| op_id`. VM walks the handler stack top-down, finds the matching handler, allocates a continuation cell, snapshots the suspended frame into it, then calls the arm. |
-| `0x00` | in | After lookup: arm `fn_id`, or `0xFFFF` if no handler matched. |
-| `0x01` | out | Pop the top handler frame; rc-decrement all cells it allocated. |
-| `0x02` | in | Read the handler environment from the active cell. |
-| `0x03` | out | Set the pending return-arm `fn_id` for the active handler. |
-| `0x04` | out | Set the pending return-arm environment. |
+| `0x00` | out | Write `(effect_id<<8) \| op_id`. VM walks handlers top-down for a matching `effect_id`, snapshots the suspended frame into a fresh continuation cell, resolves `(arm_fn_id, env)` from that handler's dispatch table. **The arm is not invoked here.** |
+| `0x00` | in | The resolved arm `fn_id`, or `0xFFFF` (`DISPATCH_NO_MATCH`) if no handler matched. |
+| `0x01` | out | Pop the top handler frame; reclaim every continuation cell it owned. Value ignored. |
+| `0x02` | in | The resolved arm env (handle or 0). |
+| `0x03` | out | Set the active handler's pending return-arm `fn_id`. |
+| `0x04` | out | Set the active handler's pending return-arm env. |
 
-Continuation cell slot layout:
+Port `0x00 in` and `0x02 in` reflect the most-recent lookup; they are only meaningful inside the codegen sequence in §6.3.
+
+### 6.2 Dispatch table
+
+`handle r_b, effect_id`: `r_b` is a heap handle to a cell of `2 * n_ops` slots, one `(arm_fn_id, env)` pair per op:
 
 ```
-[0] suspend_pc        [5] dispatch_fn_id
-[1] suspend_base      [6] dispatch_env
-[2] dest_reg          [7] regs_snapshot_slot
-[3] alive             [8] regs_count
-[4] suspend_func
+slot[2*i    ] = arm_fn_id_i   (u16 in the low bits; 0xFFFF = no entry)
+slot[2*i + 1] = env_i         (handle or value)
 ```
 
-`resume` restores the register snapshot, delivers its value as the effect op's result, and clears `alive`. A second `resume` against a consumed cell traps. Multi-shot resume is supported by cloning the snapshot before delivery.
+A lookup index past the table, or an `arm_fn_id` outside `0..=0xFFFF`, yields `DISPATCH_NO_MATCH` and the walker continues outward. `HANDLE_NONE` for `r_b` installs a handler whose entries are all empty.
+
+### 6.3 Codegen sequence for an effect-op call
+
+```
+pushconst   key_reg, (effect_id<<8) | op_id
+pushconst   port_reg, (0xE0<<8) | 0x00
+deo         key_reg, port_reg          ; lookup + snapshot + alloc cont cell
+dei         fn_reg,  port_reg          ; receive arm fn_id (or 0xFFFF → trap)
+pushconst   env_port_reg, (0xE0<<8) | 0x02
+dei         env_reg, env_port_reg      ; receive arm env
+pushconst   ret_env_reg, 0             ; placeholder; meaningful only on the
+                                       ;   return-arm path (§6.6)
+<stage args: r0 = env_reg, r1 = ret_env_reg, r2.. = user args>
+call_reg    dest_reg, fn_reg
+```
+
+### 6.4 Arm calling convention
+
+Arms are ordinary bytecode functions; the window the arm sees:
+
+```
+r0 = env             (handler's env for this op)
+r1 = k_or_ret_env    (0 for op arms; the return-arm env on the return-arm path)
+r2..r(2+nargs-1)     (user args of the effect op, in source order)
+```
+
+While the arm runs the handler frame is still on the stack. The arm may `resume` the suspended computation (§6.6) or return normally — a normal return abandons the continuation, and its return value flows through ordinary `ret` to the original `call_reg`'s `dest_reg`.
+
+### 6.5 Return arm
+
+When the body of a handle block returns normally (no effect raised, or an arm returned without resuming), the return value is **rerouted** into the handler's pending return arm instead of the caller's `dest_reg`. The return arm receives:
+
+```
+r0 = pending_return_arm_env
+r1 = 0
+r2 = body's return value
+```
+
+Its own return value flows to the original caller of the handle block. The return arm emits `DEO 0x01` to pop the handler frame.
+
+### 6.6 `resume` and single-shot
+
+`resume r_a, r_b`: restart the suspended frame referenced by the active handler's most-recent continuation cell, delivering `r_b` as the effect op's result. The continuation is marked consumed; a second `resume` against the same continuation traps.
+
+The current core is single-shot — no port or opcode clones a continuation. A future revision may add multi-shot through a new port without changing existing semantics.
 
 ## 7. Region Protocol — Region device `0xE1`
 
 | Port | Dir | Semantics |
 |---|---|---|
-| `0x00` | out | Push a new region onto the region table. |
-| `0x01` | out | Pop the top region; force-free all cells recorded under it. |
-| `0x02` | out | Forget a handle: detach it from the region table (deep). |
+| `0x00` | out | Push a new region onto the region stack. |
+| `0x01` | out | Pop the top region; **force-free** every cell recorded under it (independent of rc). |
+| `0x02` | out | Deep-forget: walk handles reachable from the operand and detach each from the region table. |
+
+The region stack is **empty at program start** — there is no implicit root region. Allocations made while the stack is empty are managed by rc alone.
+
+While a region is active, every newly allocated cell — including the continuation cells produced by `DEO 0xE000` — is attached to whichever region was on top at the moment of allocation, and stays attached to it across `call` / `ret` until the region is popped or the cell is explicitly forgotten (`DEO 0xE102`). A cell belongs to at most one region.
 
 ## 8. Devices
 
@@ -218,6 +276,8 @@ Native functions live in the same function table as user bytecode functions, occ
 | float-typed math | `__float_max`, `__float_min`, `__float_abs` |
 | conversions | `__int_to_f`, `__char_to_f`, `__bool_to_f`, `__float_to_i`, `__char_to_i`, `__bool_to_i`, `__int_to_c`, `__int_to_s`, `__float_to_s`, `__bool_to_s`, `__char_to_s`, `__string_to_s`, `__unit_to_s` |
 | string ops | `__concat`, `__to_str` |
+
+`__to_str(v: u64) -> handle`: fallback string conversion used at sites where compile-time dispatch can't pin the type (notably effect-op return values). If `v` is a string handle, return it unchanged (rc bumped on the way out). Otherwise format the raw `u64` as a signed `i64` decimal and return a freshly allocated string cell. Typed helpers (`__int_to_s` etc.) are preferred when the type is known.
 | system | `halt`, `abort` |
 
 A cart that references a name the host has not registered fails to load with `unresolved import: <name>`.

@@ -54,7 +54,7 @@ Every entry is **12 bytes**. The first byte (`kind`) selects which layout applie
 | 1      | 1    | param_count   |
 | 2      | 2    | pad (0)       |
 | 4      | 2    | name_len      |
-| 6      | 4    | pad (0)       |
+| 6      | 6    | pad (0)       |
 
 Function ids are implicit: position in the table is the `fn_id`.
 
@@ -149,6 +149,7 @@ A conforming loader rejects a cart that:
 - declares a Bytecode entry whose `reg_count > 64`,
 - contains an unknown opcode byte (`0x2e`–`0xff`),
 - runs past end-of-cart while reading a payload,
+- has a `const_mask` bit `i` set while `constants[i]` ≥ `string_count` (handle-flagged constant points past the string pool — includes the `string_count == 0` case),
 - references a native by name that the host has not registered.
 
 A loader is **not** required to validate that the instruction stream is well-typed or that register / constant indices stay in range. Such errors trap at execution time.
