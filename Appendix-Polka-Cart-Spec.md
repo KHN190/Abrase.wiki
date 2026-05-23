@@ -10,6 +10,7 @@ All multi-byte integers are **little-endian**. There is no padding except where 
 HEADER         12 bytes
 FUNCTION TABLE 4 bytes (count) + count entries (12 bytes each)
 PAYLOADS       per function, in table order
+EXPORTS        4 bytes (count) + count entries (variable size)
 ```
 
 ## Header (12 bytes)
@@ -17,7 +18,7 @@ PAYLOADS       per function, in table order
 | offset | size | field         | value                                 |
 |--------|------|---------------|---------------------------------------|
 | 0      | 4    | magic         | `0xECFF00EC`                          |
-| 4      | 2    | version       | `0x0201`                              |
+| 4      | 2    | version       | `0x0202`                              |
 | 6      | 2    | flags         | bit 0 = `INT32_SAFE`; others reserved zero |
 | 8      | 4    | entry_fn_id   | index into the function table         |
 
@@ -84,6 +85,27 @@ name : utf8_bytes × name_len
 ```
 
 The loader resolves each native by name against the host's registered import table; an unmatched name fails the cart load.
+
+## Exports
+
+Name → fn_id table at the tail of the cart, after the last payload. Lets an external loader enumerate entry points without parsing bodies.
+
+```
+count : u32
+entry × count
+```
+
+Each entry:
+
+| offset | size     | field    |
+|--------|----------|----------|
+| 0      | 2        | name_len |
+| 2      | 2        | fn_id    |
+| 4      | name_len | utf8     |
+
+`fn_id` is the function-table position (same numbering as `call`). Names are arbitrary UTF-8; duplicates are the producer's problem. `count = 0` is legal — the header's `entry_fn_id` is unaffected.
+
+Advisory: runtimes that only expose `run_module` may ignore the section. A runtime offering `call_export(name, args)` resolves here.
 
 ## Instructions
 
@@ -154,6 +176,8 @@ A conforming loader rejects a cart that:
 - contains a reserved opcode byte (`0x2e`–`0xff`),
 - runs past end-of-cart while reading a payload,
 - has a `const_mask` bit `i` set while `constants[i]` ≥ `string_count` (handle-flagged constant points past the string pool — includes the `string_count == 0` case),
-- references a native by name that the host has not registered.
+- references a native by name that the host has not registered,
+- declares an export whose `fn_id` ≥ function table count,
+- runs past end-of-cart while reading the exports section.
 
 A loader is **not** required to validate that the instruction stream is well-typed or that register / constant indices stay in range. Such errors trap at execution time.

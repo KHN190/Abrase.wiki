@@ -54,6 +54,14 @@ Across `call` / `call_reg` / `ret` and native dispatch, the destination register
 
 **Halt** is signalled by `ret` from the top-level call, by `System.0x01` (clean exit with explicit code), or by `System.0x02` (panic with a string handle).
 
+### 3.1 Entry modes
+
+Two ways into a loaded module; both share §3 call machinery and halt on `ret` from the entry frame.
+
+- **Self-contained** — `run_module(module)`: full reset, run from header `entry_fn_id` with `r0..r63` zero. (CLI, scripts)
+
+- **Host-driven** — `call_export(module, name, args)`: dispatch into a named export. Args → `r0..r(param_count-1)`, tags clear (no handle args); rejects unknown name or arity. State persists across calls (heap, region, constants); call/handler stacks cleared each call. First call auto-inits; `reset()` to wipe. (Event loop, REPL)
+
 ## 4. Effect Protocol — Dispatch device `0xE0`
 
 ### 4.1 Handler frame, body, continuation
