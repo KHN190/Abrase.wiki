@@ -17,11 +17,13 @@ PAYLOADS       per function, in table order
 | offset | size | field         | value                                 |
 |--------|------|---------------|---------------------------------------|
 | 0      | 4    | magic         | `0xECFF00EC`                          |
-| 4      | 2    | version       | `0x0100`                              |
-| 6      | 2    | flags         | reserved, zero                        |
+| 4      | 2    | version       | `0x0200`                              |
+| 6      | 2    | flags         | bit 0 = `INT32_SAFE`; others reserved zero |
 | 8      | 4    | entry_fn_id   | index into the function table         |
 
-A loader rejects a cart with the wrong magic or an unsupported version.
+A loader rejects a cart with the wrong magic or an unsupported version. 
+
+`INT32_SAFE` declares that every Int constant and arithmetic result fits in i32 and every Float is exactly representable as f32 — the runtime may use 32-bit storage when set, or ignore the bit and use 64-bit; the choice is implementation-defined.
 
 ## Function Table
 
