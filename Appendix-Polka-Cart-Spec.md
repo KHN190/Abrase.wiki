@@ -17,13 +17,13 @@ PAYLOADS       per function, in table order
 | offset | size | field         | value                                 |
 |--------|------|---------------|---------------------------------------|
 | 0      | 4    | magic         | `0xECFF00EC`                          |
-| 4      | 2    | version       | `0x0200`                              |
+| 4      | 2    | version       | `0x0201`                              |
 | 6      | 2    | flags         | bit 0 = `INT32_SAFE`; others reserved zero |
 | 8      | 4    | entry_fn_id   | index into the function table         |
 
 A loader rejects a cart with the wrong magic or an unsupported version. 
 
-`INT32_SAFE` declares that every Int constant and arithmetic result fits in i32 and every Float is exactly representable as f32 — the runtime may use 32-bit storage when set, or ignore the bit and use 64-bit; the choice is implementation-defined.
+`INT32_SAFE` binds value encoding: Int constants are i32 sign-extended in the low 32 bits, Float constants are **f32 bit patterns** in the low 32 bits (high 32 = 0), arithmetic stays in i32 / f32. A runtime loading such a cart must narrow float ops to f32 — it cannot read constants as f64.
 
 ## Function Table
 
@@ -129,16 +129,18 @@ Each instruction is exactly 4 bytes: an opcode byte followed by 3 operand bytes.
 | 0x23 | resume         | r_a    | r_b    | 0      | r_a = arm-side dest; r_b = delivered value |
 | 0x24 | addimm         | r_a    | r_b    | imm    | imm is signed i8               |
 | 0x25 | subimm         | r_a    | r_b    | imm    | imm is signed i8               |
-| 0x26 | fadd           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x27 | fsub           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x28 | fmul           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x29 | fdiv           | r_a    | r_b    | r_c    | IEEE 754 f64                   |
-| 0x2a | fneg           | r_a    | r_b    | 0      | IEEE 754 f64                   |
-| 0x2b | flt            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
-| 0x2c | feq            | r_a    | r_b    | r_c    | 0/1; false if any operand NaN  |
+| 0x26 | fadd           | r_a    | r_b    | r_c    | f64; f32 under `INT32_SAFE`    |
+| 0x27 | fsub           | r_a    | r_b    | r_c    | f64; f32 under `INT32_SAFE`    |
+| 0x28 | fmul           | r_a    | r_b    | r_c    | f64; f32 under `INT32_SAFE`    |
+| 0x29 | fdiv           | r_a    | r_b    | r_c    | f64; f32 under `INT32_SAFE`    |
+| 0x2a | fneg           | r_a    | r_b    | 0      | f64; f32 under `INT32_SAFE`    |
+| 0x2b | flt            | r_a    | r_b    | r_c    | 0/1; false if NaN; f32 under `INT32_SAFE` |
+| 0x2c | feq            | r_a    | r_b    | r_c    | 0/1; false if NaN; f32 under `INT32_SAFE` |
 | 0x2d | raise          | r_a    | r_b    | r_c    | r_a = result dest; r_b = key reg; r_c = first user-arg reg |
 
 Opcodes `0x2e`–`0xff` are reserved; encountering one is a load-time error.
+
+In `INT32_SAFE` carts every float opcode is interpreted as f32 — operands are read as f32 bits from the low 32 of their register, and the result is written back as f32 bits in the low 32 (high 32 = 0).
 
 `r_a`, `r_b`, `r_c` are u8 register ids in `0..64`; the high bits of the byte are always zero.
 
