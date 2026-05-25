@@ -42,7 +42,7 @@ The heap recycles freed slots: on release, the slot index goes onto a free list;
 
 ## Runtime: Register Mask Tracking
 
-Each frame maintains a 64-bit mask tracking which of its 64 registers hold heap handles vs. plain values. This enables proper reference-counting on `Drop` and correct snapshot-restore for suspension.
+Each frame maintains a 2×u64 bitmask tracking which of its 128 registers hold heap handles vs. plain values. This enables proper reference-counting on `Drop` and correct snapshot-restore for suspension.
 
 ## Runtime: Deep Forget
 

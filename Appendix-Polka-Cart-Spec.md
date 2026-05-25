@@ -164,7 +164,7 @@ Opcodes `0x2e`–`0xff` are reserved; encountering one is a load-time error.
 
 In `INT32_SAFE` carts every float opcode is interpreted as f32 — operands are read as f32 bits from the low 32 of their register, and the result is written back as f32 bits in the low 32 (high 32 = 0).
 
-`r_a`, `r_b`, `r_c` are u8 register ids in `0..64`; the high bits of the byte are always zero.
+`r_a`, `r_b`, `r_c` are u8 register ids in `0..128`; the high bits of the byte are always zero.
 
 ## Validation checklist
 
@@ -172,7 +172,7 @@ A conforming loader rejects a cart that:
 
 - has wrong magic or version,
 - declares `entry_fn_id` ≥ `count` of the function table,
-- declares a Bytecode entry whose `reg_count > 64`,
+- declares a Bytecode entry whose `reg_count > 128`,
 - contains a reserved opcode byte (`0x2e`–`0xff`),
 - runs past end-of-cart while reading a payload,
 - has a `const_mask` bit `i` set while `constants[i]` ≥ `string_count` (handle-flagged constant points past the string pool — includes the `string_count == 0` case),

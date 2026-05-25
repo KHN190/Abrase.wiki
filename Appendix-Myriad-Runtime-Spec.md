@@ -2,22 +2,24 @@
 
 Myriad is the runtime that loads a Polka cartridge and executes it. This spec defines runtime state and the behaviour of each opcode that depends on it. Pure-computation opcodes (arithmetic, comparison, bitwise, immediate-arith, float, branch) are fully specified in `Appendix-Bytecode-Spec.md`.
 
+Layers: **core** (§1–§5, §11) — the machine, mandatory verbatim. **Standard env** (§6–§8) — halt + text surface, swappable; `INT32_SAFE` is one of its variants. **Extensions** (§10) — everything else.
+
 ## VM Spec Sheet
 
-64 regs/call · 65 535 slots/cell · 65 535 constants/fn · 65 535 fns/cart · 2^24 heap slots · 4-byte instructions
+128 regs/call · 65 535 slots/cell · 65 535 constants/fn · 65 535 fns/cart · 2^24 heap slots · 4-byte instructions
 
 ## 1. Data Model
 
 - **Value**: an untagged `u64`.
 - **Cell**: a heap object holding `N` `u64` slots. Each slot carries a *value/handle* tag observable through opcodes — not addressable through `ld` / `st`. Cells are reference-counted.
-- **Register**: a `u64` plus a value/handle tag. A function call sees 64 fresh registers `r0..r63`; each tag is observable to `ld` / `st` / `copy` / `move` / `ref` / arg passing / return.
+- **Register**: a `u64` plus a value/handle tag. A function call sees 128 fresh registers `r0..r127`; each tag is observable to `ld` / `st` / `copy` / `move` / `ref` / `dei` / `deo` / arg passing / return.
 - **Handle**: an opaque `u64` identifying a live cell. `HANDLE_NONE = u64::MAX` is the null handle. Reading or writing through `HANDLE_NONE`, or through a handle whose target has been freed, traps.
 
 The tag is the only thing that distinguishes a value from a handle — bit patterns alone are ambiguous. Every operation that moves a `u64` between a register, a cell slot, the const pool, or a call argument/return slot also moves the tag. A "boxed" cell-reference is built explicitly: `alloc r, 1; st val, r, 0`.
 
 Runtime state:
 
-- **Call stack** of in-flight function calls. Each entry remembers its function, its resume point, its 64-register window, and the register the caller named to receive its return value.
+- **Call stack** of in-flight function calls. Each entry remembers its function, its resume point, its 128-register window, and the register the caller named to receive its return value.
 - **Heap** of rc'd cells. The VM detects use-after-free of stale handles as a non-bypassable safety net (the mechanism is impl-defined and not cart-observable).
 - **Region stack** — empty at program start (§5).
 - **Handler stack** — independent of the call stack; one entry per active `handle` block (§4).
@@ -168,11 +170,18 @@ The region stack starts empty. Allocations made with no region active are manage
 
 Force-freeing through region-pop bypasses the default mechanism. Any handle to a freed cell becomes stale; subsequent access traps via the stale-handle check (§11.1).
 
-## 6. Devices
+## 6. Devices — standard environment
 
-Port encoding: `(device_id << 8) | port_id`. `DEI` / `DEO` against an absent device traps. `0xE0` Dispatch and `0xE1` Region are VM mechanisms (§4, §5); the cart never writes them from source.
+Port encoding: `(device_id << 8) | port_id`. `DEI` / `DEO` against an absent device traps.
+
+- Built-in (never user-installed): `0xE0` Dispatch (§4), `0xE1` Region (§5).
+- Required: `0x00` System (halt/panic). `0x10` Console iff cart uses `print` / `println` / `abort`.
+- Anything else: extension, §10.
+
+`DEI` / `DEO` carry the value/handle tag. Runtime `rc_inc`s both directions (each side gets its own observer); a device that overwrites or discards a stored handle calls `heap.rc_dec_handle` itself.
 
 ### 6.1 System (`0x00`)
+
 
 | Port | Dir | Semantics |
 |---|---|---|
@@ -187,6 +196,7 @@ Split fields fit a 32-bit Value cart (`INT32_SAFE`); the previous 64-bit packing
 
 ### 6.2 Console (`0x10`)
 
+
 | `0x00` | in | One byte from stdin. `-1` on EOF. |
 | `0x01` | out | Low byte to stdout. |
 | `0x02` | out | Low byte to stderr. |
@@ -194,13 +204,13 @@ Split fields fit a 32-bit Value cart (`INT32_SAFE`); the previous 64-bit packing
 
 IDs `0x20`–`0xDF` are unassigned; portable extensions go through imports/exports (§10), not new device IDs.
 
-## 7. Strings
+## 7. Strings — standard environment
 
 A string handle is opaque. The cart's only legal operations on it are: pass to the mandatory string-handling natives, pass to `System.0x02`, store in cells / pass through calls like any other handle, and `drop`. The cart cannot inspect string contents through `ld`; the underlying cell representation is impl-defined.
 
 The loader produces a string handle for every handle-flagged constant whose pre-load value is in `0..string_count`, allocating a module-lifetime cell that holds the corresponding pool entry.
 
-## 8. Mandatory Imports
+## 8. Mandatory Imports — standard environment
 
 Native functions live in the same function table as user bytecode functions, occupying the leading slots. They are invoked via the normal `call` opcode; the runtime routes by chunk kind. A conforming core host must provide every name below.
 
@@ -237,6 +247,8 @@ Anything beyond pure computation is an **extension**: a host may register additi
 An extension that introduces effects allocates its `effect_id`s in `0xFF00`–`0xFFFE`; collisions between extensions a cart depends on are the extension specs' problem to resolve. 
 
 A portable extension is defined by a separate spec fixing a namespace, signatures, and normalization rules. Carts that touch no extension run on a bare core host. Core ships no built-in effects.
+
+State slots, graphics/audio/input, networking, storage — all extensions; each its own spec.
 
 ## 11. Sandbox
 
