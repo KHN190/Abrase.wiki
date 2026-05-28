@@ -67,6 +67,10 @@ region outer {
 }                // region_pop outer: force_free x
 ```
 
+## Statics
+
+A `static` is one cell allocated at load and kept for the module's lifetime — outside any region, shared by every `call_export` frame. Since it never participates in region scoping, it cannot hold a region-scoped value: `Shared<T>` and `&T` are rejected, as in a region result. Only `static mut` is assignable.
+
 ## Escape Rules
 
 What if a region does need to reference resources from the inner? We reserved three escape routes for the need:

@@ -2,7 +2,7 @@
 
 Myriad is the runtime that loads a Polka cartridge and executes it. This spec defines runtime state and the behaviour of each opcode that depends on it. Pure-computation opcodes (arithmetic, comparison, bitwise, immediate-arith, float, branch) are fully specified in `Appendix-Bytecode-Spec.md`.
 
-Layers: **core** (§1–§5, §11) — the machine, mandatory verbatim. **Standard env** (§6–§8) — halt + text surface, swappable; `INT32_SAFE` is one of its variants. **Extensions** (§10) — everything else.
+Extensions (state slots, graphics, audio, input, networking, storage) live in `Appendix-Myriad-Extensions.md`.
 
 ## VM Spec Sheet
 
@@ -93,14 +93,14 @@ slot[2*i    ] = arm_fn_id_i   (u16 in low bits; 0xFFFF = no entry)
 slot[2*i + 1] = env_i         (handle or value; slot tag preserved on read)
 ```
 
-A lookup index past the table, or an `arm_fn_id` of `0xFFFF`, signals "no entry"; the walker continues outward. If no handler matches at all, the outcome is **unspecified** (§11). `HANDLE_NONE` for `r_a` installs a handler with no entries.
+A lookup index past the table, or an `arm_fn_id` of `0xFFFF`, signals "no entry"; the walker continues outward. If no handler matches at all, the outcome is **unspecified** (§10). `HANDLE_NONE` for `r_a` installs a handler with no entries.
 
 ### 4.4 `raise` semantics
 
 `raise dest, key_reg, args_base` performs, atomically:
 
 1. Read `(effect_id<<8) | op_id` from `key_reg`.
-2. Walk handlers top-down. For each, look up `slot[2*op_id]` in its dispatch table: if it holds a valid `arm_fn_id`, this handler matches and `(arm_fn_id, env)` is the resolved pair. Otherwise (slot is `0xFFFF` or past the table) continue outward — even outward handlers with the same `effect_id` are valid fall-through targets, so multiple handlers may compose by each covering a subset of an effect's ops. If no handler matches, behaviour is **unspecified** (§11).
+2. Walk handlers top-down. For each, look up `slot[2*op_id]` in its dispatch table: if it holds a valid `arm_fn_id`, this handler matches and `(arm_fn_id, env)` is the resolved pair. Otherwise (slot is `0xFFFF` or past the table) continue outward — even outward handlers with the same `effect_id` are valid fall-through targets, so multiple handlers may compose by each covering a subset of an effect's ops. If no handler matches, behaviour is **unspecified** (§10).
 3. Snapshot the body's current register window into a fresh continuation cell attached to the matched handler.
 4. Open a new call into `arm_fn_id` with the arm window populated as in §4.5 (env from the dispatch table, user args copied from `args_base..` in the body's window).
 
@@ -150,13 +150,13 @@ The return arm must emit `DEO 0xE001` to pop the handler before its own `ret`.
 - Return-arm case: the return arm itself emits `DEO 0xE001` before its own `ret`.
 - Early-exit / panic paths: cart emits `DEO 0xE001` (or equivalent unwind) before leaving the handle's lexical scope.
 
-Popping a handler whose frame is no longer on the handler stack traps as unspecified (§11.1).
+Popping a handler whose frame is no longer on the handler stack traps as unspecified (§10.1).
 
 ### 4.7 `resume` and single-shot
 
 `resume r_a, r_b`: see §4.4 for the three-step semantics. `r_a` is **not** a continuation handle — the active continuation is implicit (the most-recent unconsumed cell on the active handler frame), and is marked consumed by this instruction.
 
-Single-shot: a second `resume` against the same continuation is unspecified (§11). Future revisions may add multi-shot via a new port; existing semantics will not change.
+Single-shot: a second `resume` against the same continuation is unspecified (§10). Future revisions may add multi-shot via a new port; existing semantics will not change.
 
 ## 5. Region Protocol — Region device `0xE1`
 
@@ -168,20 +168,19 @@ Single-shot: a second `resume` against the same continuation is unspecified (§1
 
 The region stack starts empty. Allocations made with no region active are managed by the runtime's default lifetime mechanism (§2). While a region is active, every newly allocated cell — including continuation cells produced by `raise` — is attached to the current top region and stays attached across `call` / `ret` until the region is popped or the cell is explicitly forgotten. A cell belongs to at most one region.
 
-Force-freeing through region-pop bypasses the default mechanism. Any handle to a freed cell becomes stale; subsequent access traps via the stale-handle check (§11.1).
+Force-freeing through region-pop bypasses the default mechanism. Any handle to a freed cell becomes stale; subsequent access traps via the stale-handle check (§10.1).
 
-## 6. Devices — standard environment
+## 6. Devices
 
 Port encoding: `(device_id << 8) | port_id`. `DEI` / `DEO` against an absent device traps.
 
-- Built-in (never user-installed): `0xE0` Dispatch (§4), `0xE1` Region (§5).
+- Built-in (never user-installed): `0xE0` Dispatch (§4), `0xE1` Region (§5), `0xE2` Module (§6.3).
 - Required: `0x00` System (halt/panic). `0x10` Console iff cart uses `print` / `println` / `abort`.
-- Anything else: extension, §10.
+- Anything else: extension, see `Appendix-Myriad-Extensions.md`.
 
 `DEI` / `DEO` carry the value/handle tag. Runtime `rc_inc`s both directions (each side gets its own observer); a device that overwrites or discards a stored handle calls `heap.rc_dec_handle` itself.
 
 ### 6.1 System (`0x00`)
-
 
 | Port | Dir | Semantics |
 |---|---|---|
@@ -196,21 +195,30 @@ Split fields fit a 32-bit Value cart (`INT32_SAFE`); the previous 64-bit packing
 
 ### 6.2 Console (`0x10`)
 
-
 | `0x00` | in | One byte from stdin. `-1` on EOF. |
 | `0x01` | out | Low byte to stdout. |
 | `0x02` | out | Low byte to stderr. |
 | `0x03` | out | Flush stdout and stderr. |
 
-IDs `0x20`–`0xDF` are unassigned; portable extensions go through imports/exports (§10), not new device IDs.
+IDs `0x20`–`0xDF` are unassigned; portable extensions go through imports/exports, not new device IDs.
 
-## 7. Strings — standard environment
+### 6.3 Module (`0xE2`)
+
+Holds the cart's `static` cell — one slot per `static`, in declaration order. Allocated at load (module lifetime, not region-scoped), populated on first entry (§3.1).
+
+| Port | Dir | Semantics |
+|---|---|---|
+| `0x00` | in | Statics table handle. `static` reads `ld` it at the static's offset; `static mut` writes `st`. |
+
+The table outlives every frame, so `static mut` persists across `call_export` calls.
+
+## 7. Strings
 
 A string handle is opaque. The cart's only legal operations on it are: pass to the mandatory string-handling natives, pass to `System.0x02`, store in cells / pass through calls like any other handle, and `drop`. The cart cannot inspect string contents through `ld`; the underlying cell representation is impl-defined.
 
 The loader produces a string handle for every handle-flagged constant whose pre-load value is in `0..string_count`, allocating a module-lifetime cell that holds the corresponding pool entry.
 
-## 8. Mandatory Imports — standard environment
+## 8. Mandatory Imports
 
 Native functions live in the same function table as user bytecode functions, occupying the leading slots. They are invoked via the normal `call` opcode; the runtime routes by chunk kind. A conforming core host must provide every name below.
 
@@ -236,25 +244,15 @@ A cart that references a name the host has not registered fails to load with `un
 
 ## 9. Identifiers
 
-- **`effect_id` (u16)**: cart-compiler assigned within `0x0000`–`0xFEFF`. Each cart is its own namespace. `0xFF00`–`0xFFFE` reserved for extension-defined effects (§10). `0xFFFF` reserved sentinel, never used.
+- **`effect_id` (u16)**: cart-compiler assigned within `0x0000`–`0xFEFF`. Each cart is its own namespace. `0xFF00`–`0xFFFE` reserved for extension-defined effects (see `Appendix-Myriad-Extensions.md`). `0xFFFF` reserved sentinel, never used.
 - **`op_id` (u8)**: cart-compiler assigned within an effect.
 - **`fn_id` (u16)**: function table index.
 
-## 10. Extensions
-
-Anything beyond pure computation is an **extension**: a host may register additional imports and may invoke exports. Imports register through `register_native(name, fn)` + `register_host_fn(decl)`; an unregistered name causes `unresolved import: <name>` at load time. 
-
-An extension that introduces effects allocates its `effect_id`s in `0xFF00`–`0xFFFE`; collisions between extensions a cart depends on are the extension specs' problem to resolve. 
-
-A portable extension is defined by a separate spec fixing a namespace, signatures, and normalization rules. Carts that touch no extension run on a bare core host. Core ships no built-in effects.
-
-State slots, graphics/audio/input, networking, storage — all extensions; each its own spec.
-
-## 11. Sandbox
+## 10. Sandbox
 
 User code may corrupt its own behaviour arbitrarily. The VM enforces a single boundary: user code cannot threaten the embedding. Worst outcome is a clean halt with an error. Host function safety is the embedding's responsibility. Out-of-memory halts the VM directly; there is no user recovery path.
 
-### 11.1 Error model
+### 10.1 Error model
 
 Errors fall into two classes:
 
@@ -281,11 +279,11 @@ A sandbox trap halts the VM cleanly with a non-zero exit code and a message to s
 
 The cart compiler is expected to emit code that avoids cart-correctness errors. Implementations that do choose to detect any of them must still halt cleanly.
 
-## 12. Forward Compatibility
+## 11. Forward Compatibility
 
 - **Single-shot continuations**: §4.7 is the current contract. A future revision may add multi-shot through a new port without changing existing port semantics. An arm must lexically contain its `resume` for this restriction to hold.
 - **Continuation cell layout**: §4.1 is opaque to the cart; future revisions may restructure.
 
-## 13. Stability
+## 12. Stability
 
-Immutable: core device port semantics (System / Console / Dispatch / Region), mandatory imports set, the observable contracts in §1–§7 and §9. New mandatory imports may be added; existing semantics do not change. Extension import sets are versioned independently.
+Immutable: device port semantics (System / Console / Dispatch / Region), mandatory imports set, the observable contracts in §1–§7 and §9. New mandatory imports may be added; existing semantics do not change. Extension specs are versioned independently.

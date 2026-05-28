@@ -7,8 +7,6 @@ print(s: String) -> ()         // write to stdout
 println(s: String) -> ()       // write to stdout + newline
 now() -> <IO> Int              // monotonic milliseconds since VM start
 sleep_ms(ms: Int) -> <IO> ()   // suspend for ms milliseconds
-rand() -> <nondet> Float       // f64 in [0, 1)
-srand(seed: Float) -> <nondet> ()
 ceil(x: Float) -> Int          // round toward +∞
 flr(x: Float) -> Int           // floor
 cos(x: Float) -> Float

@@ -24,6 +24,7 @@
                     | <impl-decl>
                     | <fn-decl>
                     | <const-decl>
+                    | <static-decl>
                     | <effect-alias>
                     | <effect-decl>
 
@@ -146,6 +147,9 @@
                       ':' <type>
                       ('->' <effect-set>? <type>)?
                       '=' <expr> ';'
+
+<static-decl>     ::= 'pub'? 'static' 'mut'? <identifier>
+                      ':' <type> '=' <expr> ';'
 ```
 
 ### 6 Trait & Impl

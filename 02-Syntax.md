@@ -5,7 +5,7 @@ UTF-8 source. Everything explicit — no implicit conversions, no parser ambigui
 ## Lexical
 
 ```
-keywords:    fn let const if match for while loop region handle resume throw
+keywords:    fn let const static if match for while loop region handle resume throw
 types:       TypeName          (UpperCamelCase)
 values:      value_name        (snake_case)
 effects:     effect_name       (snake_case)
@@ -87,6 +87,17 @@ impl Show for Int { fn show(self: &Self) -> String { self.to_s() } }
 ```
 
 Call syntax: `user.name()` or `User.name(&user)` — both are valid.
+
+## Constants & Statics
+
+`const` folds at compile time (constant expression only). `static` is one module-lifetime cell, initialized once on first entry and shared by every frame — the way to carry state across `call_export` calls.
+
+```rust
+const MAX: Int = 100;        // compile-time fold
+static mut FRAME: Int = 0;   // mutable global; persists across frames
+```
+
+Only `static mut` is assignable. A `static` cannot hold `Shared<T>` or `&T` (see [Memory Safety](05-Memory-Safety)).
 
 ## Modules
 
