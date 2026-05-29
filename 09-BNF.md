@@ -13,11 +13,9 @@
 ```bnf
 <source-file>     ::= <mod-decl>? <top-decl>*
 
-<mod-decl>        ::= 'mod' <mod-path>
+<mod-path>        ::= <identifier> ('::' <identifier>)*
 
-<mod-path>        ::= <identifier> ('.' <identifier>)*
-
-<top-decl>        ::= <import>
+<top-decl>        ::= <use-decl>
                     | <type-decl>
                     | <type-alias>
                     | <trait-decl>
@@ -28,11 +26,11 @@
                     | <effect-alias>
                     | <effect-decl>
 
-<import>          ::= 'import' <mod-path> <import-list>? ';'
+<use-decl>        ::= 'use' <mod-path> <use-list>? ';'
 
-<import-list>     ::= '.' '{' <import-item> (',' <import-item>)* ','? '}'
+<use-list>        ::= '::' '{' <use-item> (',' <use-item>)* ','? '}'
 
-<import-item>     ::= <identifier> ('as' <identifier>)?
+<use-item>        ::= <identifier> ('as' <identifier>)?
                     | <type-name> ('as' <type-name>)?
 ```
 

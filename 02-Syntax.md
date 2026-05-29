@@ -105,15 +105,16 @@ Modules map to file paths. Two visibility levels: `pub` (public) or private (def
 
 ```rust
 // file: claws/teeth.abe
-mod claws.teeth
-
 pub fn bite(x: Int) -> Int { x * 2 }
 fn internal(x: Int) -> Int { x + 1 }
 
-import io.{read, write}
-import claws.teeth.{bite as b}
-import claws.teeth          // then: claws.teeth.bite(42)
+// file: main.abe
+use io::{read, write}
+use claws::teeth::{bite as b}
+use claws::teeth          // then: claws::teeth::bite(42)
 ```
+
+The loader derives each file's module path from its location relative to the entry file. There is no `mod` keyword — file paths *are* the module structure.
 
 Module graph is checked for cycles.
 
