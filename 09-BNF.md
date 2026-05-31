@@ -205,15 +205,20 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
 
 <or-expr>         ::= <and-expr> ('||' <and-expr>)*
 
-<and-expr>        ::= <compare-expr> ('&&' <compare-expr>)*
+<and-expr>        ::= <bitor-expr> ('&&' <bitor-expr>)*
+
+<bitor-expr>      ::= <bitxor-expr> ('|' <bitxor-expr>)*
+<bitxor-expr>     ::= <bitand-expr> ('^' <bitand-expr>)*
+<bitand-expr>     ::= <compare-expr> ('&' <compare-expr>)*
 
 <compare-expr>    ::= <range-expr> (<compare-op> <range-expr>)?
 
 <compare-op>      ::= '==' | '!=' | '<' | '>' | '<=' | '>='
 
-<range-expr>      ::= <add-expr> (('..' | '..=') <add-expr>?)?
-                    | ('..' | '..=') <add-expr>?
+<range-expr>      ::= <shift-expr> (('..' | '..=') <shift-expr>?)?
+                    | ('..' | '..=') <shift-expr>?
 
+<shift-expr>      ::= <add-expr> (('<<' | '>>') <add-expr>)*
 <add-expr>        ::= <mul-expr> (('+' | '-') <mul-expr>)*
 <mul-expr>        ::= <unary-expr> (('*' | '/' | '%') <unary-expr>)*
 
@@ -222,7 +227,8 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
 
 <postfix-expr>    ::= <primary-expr> <postfix-op>*
 
-<postfix-op>      ::= '.' <identifier>                      /* attribute */
+<postfix-op>      ::= '.' <identifier>                      /* field / method */
+                    | '.' <int-literal>                     /* tuple index */
                     | '(' <arg-list>? ')'                   /* function call */
                     | '[' <expr> ']'                        /* index */
                     | '?'                                   /* error propagation */

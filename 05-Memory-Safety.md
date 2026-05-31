@@ -102,7 +102,7 @@ let name = handle build() {
 };
 ```
 
-Every effect arm body must terminate with `resume`, `return`, or `throw` on every path. `break` is reserved for loop bodies and is not a valid arm terminator.
+Every effect arm body must terminate with `resume`, `return`, or `throw` on every path. `break` is reserved for loop bodies and is not a valid arm terminator. `throw` is itself an `<exn>` effect operation: throwing inside an arm body raises `<exn>` outward and must be caught by an outer handler (`handle` may only cover one effect, so use a separate enclosing `handle` for `exn`). `main()` is always pure.
 
 Since an effect arm allows returning a closure, a closure must be memory side-effect-free:
 

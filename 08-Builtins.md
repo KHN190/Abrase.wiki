@@ -7,14 +7,29 @@ print(s: String) -> ()         // write to stdout
 println(s: String) -> ()       // write to stdout + newline
 now() -> <IO> Int              // monotonic milliseconds since VM start
 sleep_ms(ms: Int) -> <IO> ()   // suspend for ms milliseconds
-ceil(x: Float) -> Int          // round toward +∞
-flr(x: Float) -> Int           // floor
+ceil(x: Float) -> Float        // round toward +∞ (use .to_i() for an Int index)
+flr(x: Float) -> Float         // floor (use .to_i() for an Int index)
 cos(x: Float) -> Float
 sin(x: Float) -> Float
 sqrt(x: Float) -> Float
 halt(code: Int) -> ()          // clean exit with code
 abort(msg: String) -> ()       // unrecoverable; stderr + nonzero exit; drops do not run
 ```
+
+## Bitwise operators
+
+Int-only. C-like precedence.
+
+```rust
+a & b      // bitwise AND
+a | b      // bitwise OR
+a ^ b      // bitwise XOR
+a << n     // shift left  (count taken mod 64)
+a >> n     // shift right, arithmetic (sign-preserving; count mod 64)
+```
+
+`>>` lexes as a single token but is split into two `>` by the parser at
+generic-close positions, so `<exn<Int>>` and `Box<Box<T>>` still parse.
 
 ## Methods
 
@@ -34,7 +49,7 @@ x.abs()            // absolute value
 true.to_f()        // 1.0
 
 // ToI — Float, Char, Bool
-3.9.to_i()         // 3  (truncates toward zero)
+3.9.to_i()         // 3  (truncates toward zero; saturating: NaN→0, +∞→i64::MAX, -∞→i64::MIN)
 'A'.to_i()         // 65 (Unicode codepoint)
 true.to_i()        // 1
 
