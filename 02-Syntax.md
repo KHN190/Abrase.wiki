@@ -65,6 +65,8 @@ fn max<T>(a: T, b: T) -> T where T: Ord { if a > b { a } else { b } }
 
 No default parameters, variadics, or overloading — use generics and traits instead.
 
+Every module must declare `fn main()`, which runs once at load time before any `pub fn` export (e.g. `start`, `update`) is called by the host.
+
 ## Closures
 
 ```rust
