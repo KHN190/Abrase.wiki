@@ -1,12 +1,53 @@
 # 13. Soundness Validation
 
-We do not prove the memory-safety and type invariants (see [05. Memory Safety](05-Memory-Safety.md)) formally; we triangulate them with four mechanisms. All are 0-dependency and deterministic per seed.
+Abrase has no garbage collector. Memory is freed by reference counting and by
+region cleanup (see [05. Memory Safety](05-Memory-Safety.md)). So a bug shows up
+as a **leak** (something never freed), a **double-free / use-after-free** (freed
+twice or used after free), or a **wrong value**.
 
-- **Invariant fuzz** (`mem_safe_fuzz`): random well-typed programs must run with `heap_live_count() == 0`, no panic, and the correct value. Covers the region × Shared × record × variant × effect × loop × closure interaction space.
-- **Metamorphic fuzz** (`fuzz_metamorphic_equiv`): a program and its semantics-preserving rewrite (wrap-in-region, identity-closure, `+0`, match-bind, parens, …) must agree, and both must leave the heap clean — no value oracle needed.
-- **Rejection fuzz** (`rejection_fuzz_tests`): the dual side. Every generated *illegal* program (escape-barrier, ownership, loop/handler scoping, type, grammar — including `&T` escaping a region) must be rejected. A generated program that compiles is a soundness hole.
-- **Safety oracle** (`safety.rs`): a Polonius-style fixpoint rule engine over `escape / ownership / closure / rc` facts. It is **frozen, test-only, and not in the compile path**. The rules are the spec; from a program's facts it derives `violations` plus `must_forget` (the rc-cleanup obligation — analysis says forget, codegen didn't = leak). Key rules: a closure's escape transitively escapes its move-captures; a move handle consumed twice is `double-move`. A small AST→Facts extractor (`safety_oracle_tests`) covers region / let / closure / `&` / static-mut / multi-module / escaping-aggregate. Run it when adding a feature to check the rc + region + escape barrier still holds.
+We do not have a mathematical proof that these never happen. Instead we try very
+hard to *catch* them, four ways. All four are tiny, dependency-free, and give the
+same result every run.
 
-Division of labor: fuzz exercises a random distribution and pins specific past bugs; the oracle is a single declarative source of truth that *locates* suspects (it over-approximates), runtime traces *confirm* them. Handle-tag consistency (`ABRASE_HEAP_CHECK=1`) sweeps for UAF.
+## 1. Random programs that must stay clean (`mem_safe_fuzz`)
 
-These catch leaks (missing `must_forget`), use-after-free (handle-tag sweep), and escape-barrier holes — but they are **evidence, not proof**.
+Generate random but valid programs, run each, and check three things:
+the heap is empty at the end (nothing leaked), it didn't crash, and the answer is
+correct. This mixes regions, records, closures, effects, loops — the combinations
+where bugs hide. Numbers are checked against Rust's own math (e.g. divide-by-zero
+gives infinity for floats, traps for ints).
+
+## 2. Two ways to write the same thing (`fuzz_metamorphic_equiv`)
+
+Take a program, then rewrite it into an equivalent form (wrap it in a region, put
+it in a closure, add `+0`, …). The two versions must give the same answer and
+both leave the heap empty. We don't need to know the expected answer — only that
+equivalent programs agree.
+
+## 3. Bad programs that must be rejected (`rejection_fuzz_tests`)
+
+The opposite side: generate programs that break the rules (a borrow escaping its
+region, using a value after it moved, type errors, …) and check the compiler
+*refuses* them. If a bad program compiles, that's a hole — exactly where unsafe
+code sneaks in.
+
+## 4. A rule checker used only in tests (`safety.rs`)
+
+A small, frozen rule engine that models the memory rules (what may escape a
+region, who owns what, when a closure drags its captured values out). Given a
+program it reports two things: rule violations, and which values the generated
+code *must* remember to free. It is **not** part of the compiler and never runs
+in production — we run it when adding a feature to double-check the region/borrow
+rules still hold. It points at suspects fast; the real run (with traces) confirms
+them.
+
+## How they divide the work
+
+Fuzz throws many random cases at the real interpreter and pins specific past bugs.
+The rule checker (#4) is one clear list of rules to reason against — it tends to
+over-warn, so a runtime trace decides. A per-instruction tag sweep
+(`ABRASE_HEAP_CHECK=1`) watches for use-after-free.
+
+Bottom line: these catch leaks, double-frees, and escape bugs well — but they are
+**evidence, not a proof**. (Even Rust splits these: its borrow checker is one
+tool; its real soundness proof is a separate, much larger effort.)

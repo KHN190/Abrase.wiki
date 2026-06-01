@@ -87,9 +87,8 @@ handle computation {
 
 ## Handler lifetime is frame-scoped
 
-A handler cannot outlive the body it wraps — when the body returns the handler is gone. Under host-driven entry (`call_export`), each call gets a fresh stack, so a `handle` in one `update()` does not route effects from a later one. For effects that must span frames, use a host-installed native device, not a cart-level `handle`.
+A handler cannot outlive the body it wraps — when the body returns the handler is gone. Under host-driven entry (`call_export`, i.e. typically, `update()`, `draw()`), each call gets a fresh stack, so a `handle` in one does not route effects from a later one. For effects that must span frames, use a host-installed native device, not a cart-level `handle`.
 
 ## Current Limitations (WIP)
 
 - **Multiple `resume`** — calling `resume` more than once in a single arm invocation is not yet implemented. Each arm invocation must call `resume` exactly once.
-- **Nested handlers** — a `handle` block inside a handler arm body is not yet implemented.

@@ -11,6 +11,8 @@ Abe provides:
 * Generics,
 * Effect.
 
+Numeric semantics: `Int` wraps on overflow and traps on divide-by-zero; `Float` is IEEE-754 (`x/0.0 → ±inf`, `0.0/0.0 → NaN`). Width is a mode — default i64/f64, `--int32` makes them i32/f32.
+
 ```rust
 // Primitives
 Int, Float, Bool, Char, String, Unit
