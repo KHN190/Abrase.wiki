@@ -25,6 +25,8 @@ region {
 
 Drop happens at **last use**, not scope end. The compiler tracks this and emits `Drop` at the right point.
 
+`.clone()` rc-incs a handle (and bit-copies a scalar); the original and the clone are independent bindings, each cleaned up at its own last use.
+
 ## Borrows
 
 `&T` is a raw pointer scoped to a `region` block. It does not affect refcount — validity is enforced entirely at compile time. Handler arm bodies are implicit regions.
@@ -137,3 +139,5 @@ region {
 The borrow-barrier error message is: *"Borrow 'x' is live across '…'; move it into the current region or drop it before the call."*
 
 Handler pop must recursively drop all unresumed cont cells and their snapshots. For implementation details, look into `HandlerFrame`.
+
+How these invariants are validated (fuzz + safety oracle) is its own page: see [13. Soundness Validation](13-Soundness-Validation.md).

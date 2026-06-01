@@ -69,7 +69,7 @@ No default parameters, variadics, or overloading — use generics and traits ins
 
 ```rust
 let add = |x: Int, y: Int| x + y;
-let inc = |x| x + 1;           // type inferred from context
+let inc = |x| x + 1;           // type inferred from local call-site; annotate when passing to a typed parameter
 let cap = move |x| x + base;   // move capture; closures cannot capture &T
 ```
 

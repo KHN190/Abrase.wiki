@@ -64,6 +64,8 @@ Two ways into a loaded module; both share §3 call machinery and halt on `ret` f
 
 - **Host-driven** — `call_export(module, name, args)`: dispatch into a named export. Args → `r0..r(param_count-1)`, tags clear (no handle args); rejects unknown name or arity. State persists across calls (heap, region, constants); call/handler stacks cleared each call. First call auto-inits; `reset()` to wipe. (Event loop, REPL)
 
+  Handlers do not survive a `call_export` — a handler frame owns its body's register snapshot, so it is meaningless once the body call returns. A `handle` installed in one call cannot route `raise`s from a later one. Cross-frame side effects (clock, randomness, logging, mocking) belong to a host-installed native effect / device, not a cart-level `handle`.
+
 ## 4. Effect Protocol — Dispatch device `0xE0`
 
 ### 4.1 Handler frame, body, continuation
