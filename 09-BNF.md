@@ -450,10 +450,9 @@ p.s. `<expr-with-block>` doesn't need `;`, because it ends with `}` already.
                     | <identifier> '=' <literal>
 ```
 
-Built-in derives:
+Built-in attributes:
 
 ```
-@derive(Eq, Ord, Show, Clone)
-@export
-pub fn handler(req: Request) -> Response { ... }
+@derive(Eq, Ord, Show, Clone)   -- auto-implement traits
+@cart                           -- persistent-main frame loop (main only); see 04-Effect-System
 ```

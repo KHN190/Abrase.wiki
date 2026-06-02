@@ -71,7 +71,9 @@ region outer {
 
 ## Statics
 
-A `static` is one cell allocated at load and kept for the module's lifetime — outside any region, shared by every `call_export` frame. Since it never participates in region scoping, it cannot hold a region-scoped value: `Shared<T>` and `&T` are rejected, as in a region result. Only `static mut` is assignable.
+A `static` is one **immutable** cell allocated at load and kept for the module's lifetime — outside any region, shared by every `call_export` frame, read-only. Since it never participates in region scoping, it cannot hold a region-scoped value: `Shared<T>` and `&T` are rejected, as in a region result.
+
+`static mut` is rejected: Mutable cross-frame state lives on `main`'s persistent stack instead (e.g. a `World`-style `let mut`, borrowed `&mut` per frame).
 
 ## Escape Rules
 

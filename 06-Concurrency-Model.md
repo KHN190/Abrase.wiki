@@ -4,6 +4,8 @@ Concurrency is expressed through the effect system. Currently this supports sing
 
 > Multi-shot branching and true multi-task scheduling (multiple independent computations interleaved by a scheduler) requires first-class continuations — `resume` storable as a value — which is not yet implemented.
 
+A *single-shot* but host-rooted continuation enables cooperative multi-task scheduling — hold several conts, resume each in turn. 
+
 ## Generator
 
 A function suspends with `yield`; the handler receives each value and drives it forward with `resume`.

@@ -68,7 +68,7 @@ handle work() {
 ```
 
 * Effects are sets (order irrelevant).
-* `main() {}` must be pure (all effects handled).
+* `main() {}` must be pure (all effects handled), or annotated `@cart` — which permits the effects the runtime provides as natives (host-discharged; see `Appendix-Myriad-Runtime-Spec.md §8.1`).
 
 ## Handler Rules
 
@@ -85,9 +85,23 @@ handle computation {
 
 `return` and `exn` arms have no such constraint — they are plain expressions.
 
-## Handler lifetime is frame-scoped
+## Handler lifetime
 
-A handler cannot outlive the body it wraps — when the body returns the handler is gone. Under host-driven entry (`call_export`, i.e. typically, `update()`, `draw()`), each call gets a fresh stack, so a `handle` in one does not route effects from a later one. For effects that must span frames, use a host-installed native device, not a cart-level `handle`.
+A handler cannot outlive the body it wraps — when the body returns the handler is gone. Every cart is one `main()` that runs for the program's lifetime, yielding to the host each frame via a host-native effect and resuming on the next. `main`'s stack persists across all frames, so any `handle` installed in `main`'s body spans frames natively — there is no per-frame fresh-stack limitation.
+
+## `@cart` — persistent-main carts
+
+`@cart` on `main` lets `main` declare the effects the runtime provides as natives — the host discharges them at the frame boundary, so they need no in-cart handler. `frame.present()` yields to the host each frame; all stack state persists across yields.
+
+```rust
+@cart
+fn main() -> <frame, Graphics, IO> Unit {
+  let mut world = World { ... };
+  loop { step(&mut world); frame.present() }
+}
+```
+
+A `@cart main` must declare every effect it hands over to Myriad runtime. Each handed in effect must be a host built-in effect (`Appendix-Myriad-Runtime-Spec.md §8.1`); a non-built-in effect is rejected, since the host has no native to discharge it. A plain (non-`@cart`) `main` must be pure.
 
 ## Current Limitations (WIP)
 

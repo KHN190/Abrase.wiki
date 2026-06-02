@@ -58,13 +58,15 @@ Across `call` / `call_reg` / `ret` and native dispatch, the destination register
 
 ### 3.1 Entry modes
 
-Two ways into a loaded module; both share §3 call machinery and halt on `ret` from the entry frame.
+Three ways into a loaded module; all share §3 call machinery.
 
-- **Self-contained** — `run_module(module)`: full reset, run from header `entry_fn_id` with `r0..r63` zero. (CLI, scripts)
+- **Self-contained**: run from the module's declared entry function with all registers zero. Halts on `ret` from that frame. (CLI scripts, one-shot programs.) **This is the only mode a conforming reference host is required to implement.**
 
-- **Host-driven** — `call_export(module, name, args)`: dispatch into a named export. Args → `r0..r(param_count-1)`, tags clear (no handle args); rejects unknown name or arity. State persists across calls (heap, region, constants); call/handler stacks cleared each call. First call auto-inits; `reset()` to wipe. (Event loop, REPL)
+- **Exported-function**: dispatch into a named export with caller-supplied arguments. Heap, region table, and module-level statics persist across successive invocations; call and handler stacks are cleared between invocations. A `handle` block does not survive across invocations — handler and continuations are gone when the invocation returns. (REPL, event-loop callbacks.) This mode requires an embedding host; a CLI-only host may omit it.
 
-  Handlers do not survive a `call_export` — a handler frame owns its body's register snapshot, so it is meaningless once the body call returns. A `handle` installed in one call cannot route `raise`s from a later one. Cross-frame side effects (clock, randomness, logging, mocking) belong to a host-installed native effect / device, not a cart-level `handle`.
+- **Persistent-`main`** (`@cart` programs): `main` runs continuously, yielding to the host at each `frame.present()` call. Each yield suspends `main` and delivers control to the host; the host supplies the next input and `main` resumes from exactly where it left off. The entire VM state — call stack, handler stack, heap, regions — persists across yields, so `handle` blocks installed in `main` span frames naturally. Behaviour is unspecified (§10) if the host resumes after `main` has returned, or re-enters while `main` is already suspended. This mode requires an embedding host with graphics/input capability; a CLI-only host may omit it.
+
+**Statics initialisation** (applies to all three modes): before the first user entry point runs, the VM executes a compiler-synthesized `__module_init` function (exported under that name if statics are present). The host locates it by scanning the exports table for the name `"__module_init"`; there is no fixed fn_id or header field. `__module_init` allocates a single heap cell of `N` slots (one per `static`, in declaration order), evaluates each initialiser with `st`, then publishes the handle via `DEO` to Module port `0x00`. If no statics are declared, `__module_init` is absent and the Module device returns `HANDLE_NONE`. The cart must never `st` into the table after init; "immutable" is a source-language guarantee enforced by the compiler, not a runtime lock.
 
 ## 4. Effect Protocol — Dispatch device `0xE0`
 
@@ -180,7 +182,12 @@ Port encoding: `(device_id << 8) | port_id`. `DEI` / `DEO` against an absent dev
 - Required: `0x00` System (halt/panic). `0x10` Console iff cart uses `print` / `println` / `abort`.
 - Anything else: extension, see `Appendix-Myriad-Extensions.md`.
 
-`DEI` / `DEO` carry the value/handle tag. Runtime `rc_inc`s both directions (each side gets its own observer); a device that overwrites or discards a stored handle calls `heap.rc_dec_handle` itself.
+`DEI` / `DEO` carry the value/handle tag.
+
+- **`DEI`**: the runtime `rc_inc`s the returned handle before writing it to the destination register — the cart gets a fresh observer and is responsible for `drop`ping it when done.
+- **`DEO`**: the source register is **not consumed** by `DEO` itself — the cart retains its observer and must `drop` it explicitly. The device implementation is responsible for `rc_inc`ing any handle it intends to store, and `rc_dec_handle` on any handle it later overwrites or discards.
+
+A device that never stores handles (e.g. `System.0x01`) may ignore the tag entirely.
 
 ### 6.1 System (`0x00`)
 
@@ -206,13 +213,13 @@ IDs `0x20`–`0xDF` are unassigned; portable extensions go through imports/expor
 
 ### 6.3 Module (`0xE2`)
 
-Holds the cart's `static` cell — one slot per `static`, in declaration order. Allocated at load (module lifetime, not region-scoped), populated on first entry (§3.1).
+Holds the cart's statics table — one slot per `static` declaration, in source order. Initialised by `__module_init` before the first user entry (see §3.1 "Statics initialisation").
 
 | Port | Dir | Semantics |
 |---|---|---|
-| `0x00` | in | Statics table handle. `static` reads `ld` it at the static's offset; `static mut` writes `st`. |
+| `0x00` | in | Statics table handle (`HANDLE_NONE` if no statics). `DEI` increments the handle's rc; the cart `drop`s it when done. `static` reads then `ld` from the returned handle at the static's declaration offset. |
 
-The table outlives every frame, so `static mut` persists across `call_export` calls.
+The table outlives every frame. After `__module_init` the cart only reads it (`ld`); the compiler enforces this. Mutable cross-frame state lives on `main`'s stack under persistent-`main` driving (§3.1).
 
 ## 7. Strings
 
@@ -224,15 +231,16 @@ The loader produces a string handle for every handle-flagged constant whose pre-
 
 Native functions live in the same function table as user bytecode functions, occupying the leading slots. They are invoked via the normal `call` opcode; the runtime routes by chunk kind. A conforming core host must provide every name below.
 
-| Group | Names |
+| Group | Names (as they appear in the cart's native table) |
 |---|---|
 | console | `print`, `println` |
 | float math | `ceil`, `flr`, `cos`, `sin`, `sqrt` |
-| int math | `max`, `min`, `abs` |
-| float-typed math | `__float_max`, `__float_min`, `__float_abs` |
+| int math | `__int_max`, `__int_min`, `__int_abs` |
+| float math (typed) | `__float_max`, `__float_min`, `__float_abs` |
 | conversions | `__int_to_f`, `__char_to_f`, `__bool_to_f`, `__float_to_i`, `__char_to_i`, `__bool_to_i`, `__int_to_c`, `__int_to_s`, `__float_to_s`, `__bool_to_s`, `__char_to_s`, `__string_to_s`, `__unit_to_s` |
 | string ops | `__concat`, `__to_str`, `__str_len`, `__str_byte_at`, `__str_eq` |
 | system | `halt`, `abort` |
+| frame boundary | `__frame_present` (`@cart` programs only) |
 
 `__to_str(v: u64) -> handle`: fallback string conversion for sites where compile-time dispatch can't pin the type (notably effect-op return values). If `v` is a string handle, return it unchanged. Otherwise format the raw `u64` as a signed `i64` decimal and return a freshly allocated string. Prefer typed helpers (`__int_to_s` etc.) when the type is known.
 
@@ -243,6 +251,21 @@ Native functions live in the same function table as user bytecode functions, occ
 `__str_eq(s1: handle, s2: handle) -> bool`: byte-wise equality. Returns `1` for `True`, `0` for `False`.
 
 A cart that references a name the host has not registered fails to load with `unresolved import: <name>`.
+
+### 8.1 Runtime capabilities (`@cart` effect surface)
+
+A **runtime capability** is an effect that some registered native produces. We trust the runtime to handle it and the cart never installs a handler for it. The set of capabilities is exactly the union of the effects declared by the host's registered natives; a host may register additional effectful natives thereby extends it.
+
+Capabilities are host-dependent, examples and not enforced. The compute core (CLI / one-shot host) provides only the first rows; `Graphics` exists solely on a graphics-capable host that registers a draw native whose effect is `<Graphics>`. A cart may *name* `Graphics` anywhere, but declaring it on `@cart main` compiles only against a host that provides it.
+
+| Capability | Produced by | Provided by | Meaning |
+|---|---|---|---|
+| `IO` | `now`, `sleep_ms`, console natives | compute core | clock / sleep / file / net side effects |
+| `nondet` | `rand`, `srand` | compute core | nondeterministic results |
+| `frame` | `__frame_present` (`@cart` only) | compute core | per-frame yield to the host (§3.1) |
+| `Graphics` | screen/draw natives | graphics host only | screen output; kept separate from `IO` so a cart can declare "draws but no file/net" |
+
+A `@cart main` may declare any of the runtime capabilities in its effect signature; the runtime promises to handle them by native functions. Declaring an effect that no registered native produces is a compile-time error. A non-`@cart` `main` must be pure.
 
 ## 9. Identifiers
 

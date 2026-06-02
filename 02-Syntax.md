@@ -65,7 +65,7 @@ fn max<T>(a: T, b: T) -> T where T: Ord { if a > b { a } else { b } }
 
 No default parameters, variadics, or overloading — use generics and traits instead.
 
-Every module must declare `fn main()`, which runs once at load time before any `pub fn` export (e.g. `start`, `update`) is called by the host.
+Every module must declare `fn main() -> Unit`, which is the persistent entry point. It runs for the lifetime of the program.
 
 ## Closures
 
@@ -92,14 +92,14 @@ Call syntax: `user.name()` or `User.name(&user)` — both are valid.
 
 ## Constants & Statics
 
-`const` folds at compile time (constant expression only). `static` is one module-lifetime cell, initialized once on first entry and shared by every frame — the way to carry state across `call_export` calls.
+`const` folds at compile time (constant expression only). `static` is one **immutable**, module-lifetime cell — initialized once at load, read-only thereafter, shared by every frame. Use it for load-time constant data that `const` cannot fold.
 
 ```rust
-const MAX: Int = 100;        // compile-time fold
-static mut FRAME: Int = 0;   // mutable global; persists across frames
+const MAX: Int = 100;             // compile-time fold
+static PALETTE: Array<Int> = [0, 31, 992, 65535];   // load-once, immutable
 ```
 
-Only `static mut` is assignable. A `static` cannot hold `Shared<T>` or `&T` (see [Memory Safety](05-Memory-Safety)).
+`static` is read-only and cannot hold `Shared<T>` or `&T` (see [Memory Safety](05-Memory-Safety)). There is **no `static mut`**: mutable cross-frame state lives on `main`'s persistent stack (a `World`-style `let mut`, borrowed `&mut` per frame) — see [Memory Safety](05-Memory-Safety).
 
 ## Modules
 
