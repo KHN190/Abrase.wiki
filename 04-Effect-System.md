@@ -33,8 +33,6 @@ let result = handle divide(x, 0) {
 };
 ```
 
-A fallible (`<exn>`) call's result must be either consumed with `?`, matched, or handled. The one exception is the return position of a fallible function. In a fallible tail, an `if`/`match`'s value branches must be uniform or plain (`if c { f() } else { 7 }` is rejected; `if c { f()? } else { 7 }` is ok).
-
 `<IO>` and `<nondet>` are type-level annotations — they mark which functions touch the outside world, but their implementations are native and cannot be intercepted via `handle`. To mock or control them, wrap them in a user-defined effect:
 
 ```rust
