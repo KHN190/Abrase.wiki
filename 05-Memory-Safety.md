@@ -45,6 +45,10 @@ region {
 
 Statement-position blocks and loop bodies are implicit regions: no reference may leave them. See below.
 
+### Borrows across effect operations
+
+A borrow may be held live across an effect op (and across loop iterations). `raise` keeps the body's regions in progress (§4.1 runtime spec), so the referent survives the suspension — like `&mut` across Rust's `.await`. Liveness across an op is not a violation; only two things are: a `&T`/`&mut T` passed to the handler (effect-op arg or arm-returned closure) escapes and is rejected; and, once multi-shot resume exists, a `&mut` live across a multi-shot-resumed op aliases on re-entry and must be rejected.
+
 ## Regions
 
 A region is a lexical lifetime scope. On entry the VM calls `region_push`, opening a new allocation scope — every subsequent `Alloc` is recorded in the region's slot list (native function is exception). On exit `region_pop` iterates that list and calls `force_free` on every slot.

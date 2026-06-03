@@ -130,7 +130,7 @@ r1 = k_or_ret_env    (0 for op arms; the return-arm env on the return-arm path)
 r2..r(2+nargs-1)     (user args of the effect op, in source order, tags preserved)
 ```
 
-The arm receives no explicit continuation handle. The continuation it can `resume` is implicit: the most-recent unconsumed cell on the active handler frame. `resume` is only well-defined when the arm lexically contains it. The handler frame remains on the handler stack while the arm runs. Returning normally abandons the continuation (it is reclaimed when the handler frame pops) and the value flows through ordinary `ret` to the body's effect-op destination register.
+The arm receives no explicit continuation handle. The continuation it can `resume` is implicit: the most-recent unconsumed cell on the active handler frame. `resume` is only well-defined when the arm lexically contains it. The handler frame remains on the handler stack while the arm runs. Returning normally discards the continuation snapshot (it is reclaimed when the handler frame pops) and the value flows through ordinary `ret` to the body's effect-op destination register, where the body resumes and runs to completion.
 
 ### 4.6 Return arm
 

@@ -33,6 +33,8 @@ let result = handle divide(x, 0) {
 };
 ```
 
+A fallible (`<exn>`) call's result must be either consumed with `?`, matched, or handled. The one exception is the return position of a fallible function. In a fallible tail, an `if`/`match`'s value branches must be uniform or plain (`if c { f() } else { 7 }` is rejected; `if c { f()? } else { 7 }` is ok).
+
 `<IO>` and `<nondet>` are type-level annotations — they mark which functions touch the outside world, but their implementations are native and cannot be intercepted via `handle`. To mock or control them, wrap them in a user-defined effect:
 
 ```rust
@@ -73,6 +75,8 @@ handle work() {
 ## Handler Rules
 
 Effect arms (`effect.op => body`) must **always** call `resume(x)`, `return(x)`, or `throw(e)` on every path. A body that falls through without one of these leaks the captured continuation — the compiler rejects it.
+
+The three differ in where control goes next. `resume(x)` feeds `x` back as the op's result and runs the suspended body; when it finishes, control returns to the arm. `return(x)` also feeds `x` and runs the body, but the body's result becomes the handle value directly — the arm does not regain control. `throw(e)` abandons the body without finishing it and routes `e` to the enclosing `exn` arm.
 
 ```rust
 handle computation {
