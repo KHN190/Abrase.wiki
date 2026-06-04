@@ -1,4 +1,6 @@
-# 14. Optimizations
+# 12. Optimizations
+
+Every compiler optimization below is semantics-preserving — it may only remove provably redundant work, never change a program's result, memory behavior, or error; each can be disabled individually for diagnosis.
 
 ## Call Overhead
 
@@ -31,6 +33,18 @@ Before codegen, `let` bindings inside loop bodies are hoisted out if the bound n
 ## Compiler: TCO
 
 Self-recursive calls in tail position — the return expression of a block, or the tail of an `if` or `match` arm — are rewritten to move arguments into parameter slots and `Jmp` back to the function entry. Frame depth stays constant regardless of recursion depth.
+
+## Compiler: Scalar Drop Elision
+
+A scope-exit `Drop` is emitted only for block-locals that may hold a heap handle. The need is decided per binding from its known type at definition (`!type_is_unboxed`), so a scalar binding (`Int`/`Float`/`Bool`/`Char`/`Unit`) emits no `Drop` — that `Drop` was always a runtime no-op. Default on; cuts ~5–15% of executed opcodes on compute-heavy code with no semantic change.
+
+## Compiler: Leaf-Fn Inlining
+
+An AST→AST pass before codegen replaces a call to a small leaf function with `{ let p_i = arg_i; <body> }`, with parameters renamed to fresh names. A function qualifies when it has no effects, no generics, plain `Bind` parameters, and a body that is non-recursive, binding-free, return-free, and ≤24 AST nodes. Inlining never crosses a module boundary: identifiers resolve relative to their module, so the pass builds one inlinable map per module (tracked via `ModEnter`/`ModExit`). Default on (`ABRASE_NO_INLINE` to disable); removes the whole `Move`/`Call`/`Ret` sequence per call site — call-dense code gains up to 3× throughput (leaf_calls bench −66% time).
+
+## Compiler: Copy Coalescing
+
+A bytecode peephole over per-pc register liveness (backward fixpoint, `dataflow.rs`): when an instruction writes `s` and the next instruction is `Copy(d, s)` with `s` dead afterwards, the producer is retargeted to write `d` directly and the `Copy` is deleted, with all branch offsets remapped. Skipped when the `Copy` is a branch target, the producer's dest is runtime-entangled (`Raise`/`Resume`/`Handle`/`Dei`), or `d` is an arg-staging slot (≥ `reg_count`). Runs to fixpoint. Default on (`ABRASE_NO_COALESCE` to disable); cuts ~2–12% of executed opcodes on top of elision and inlining.
 
 ## Runtime: Type-Agnostic Value
 

@@ -33,6 +33,10 @@ Drop happens at **last use**, not scope end. The compiler tracks this and emits 
 
 Reference rules inside a region: many `&T` XOR one `&mut T` XOR move.
 
+A borrow target is a *place*: a binding, or any field/index projection of one (`&mut w.s`, `&mut a[i]`). `&mut` of a projection requires its root to be a `mut` binding or a `&mut` parameter. A `&mut` of a scalar place (`Int`/`Float`/`Bool`/`Char`/`Unit`) is rejected — a scalar has no stable address.
+
+A borrow ends at its last use. A temporary borrow ends when the call it feeds returns, thus sequential `f(&mut w); f(&mut w);` is fine. A named borrow (`let r = &mut w`) is held until its binding leaves scope.
+
 ```rust
 fn summarize(xs: &Array<Int>) -> Int { ... }
 

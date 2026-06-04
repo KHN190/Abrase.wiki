@@ -10,6 +10,7 @@ Abe makes code explicit and checkable at compile time, so LLMs can reason about 
 * Explicity over implicity.
 * Redundancy over compactness.
 * Error localization.
+* Semantics carry correctness; analysis carries only performance. Compiler analyses never decide meaning — they only delete provably redundant work.
 
 ## Virtual Machine Design
 

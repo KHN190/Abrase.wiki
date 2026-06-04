@@ -105,6 +105,6 @@ fn main() -> <frame, Graphics, IO> Unit {
 
 A `@cart main` must declare every effect it hands over to Myriad runtime. Each handed in effect must be a host built-in effect (`Appendix-Myriad-Runtime-Spec.md §8.1`); a non-built-in effect is rejected, since the host has no native to discharge it. A plain (non-`@cart`) `main` must be pure.
 
-## Current Limitations (WIP)
+## Resume arity
 
-- **Multiple `resume`** — calling `resume` more than once in a single arm invocation is not yet implemented. Each arm invocation must call `resume` exactly once.
+Handlers are **single-shot**: each arm invocation must call `resume` exactly once (or `return`/`throw` to complete without resuming). Calling `resume` more than once is rejected at compile time; at runtime a second `resume` against an already-consumed continuation is unspecified (`Appendix-Myriad-Runtime-Spec.md §10`). This is the stable contract — multi-shot resume is reserved for a future revision via a new port and will not change existing semantics.

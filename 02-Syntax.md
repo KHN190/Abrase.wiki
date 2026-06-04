@@ -118,6 +118,8 @@ use claws::teeth          // then: claws::teeth::bite(42)
 
 The loader derives each file's module path from its location relative to the entry file. There is no `mod` keyword — file paths *are* the module structure.
 
+Names resolve relative to the defining module: a call inside a module binds to that module's own definition first, then to explicit imports — never to a same-named definition in another module.
+
 Module graph is checked for cycles.
 
 See BNF appendix for formal grammar.
