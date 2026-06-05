@@ -1,6 +1,6 @@
-# Abrase
-
-<img src="./abrase.png" alt="Abrase" width="100" style="float: right; margin-left: 20px;">
+<p align="center">
+  <a href="https://khn190.github.io/abrase/"><img src="./banner.svg" alt="Abrase" width="720"></a>
+</p>
 
 Abrase (`.abe`, abbreviated **Abe**) is a Rust-inspired language explicitly optimized for language models to effectively utilize long context windows. Abrase source compiles to **Polka** bytecode, which runs on the **Myriad** runtime.
 

@@ -54,6 +54,10 @@ A forward pass over the same register liveness: after a scalar `Copy(d, s)`, lat
 
 Field, element, and variant loads are pessimistically treated as handle-producing; when the type checker proves the loaded value scalar (`Int` record/tuple fields, `Array<Int>` elements, match tags, scalar variant payloads), the destination is not marked as a handle, so no cleanup `Drop` is emitted for it and copy propagation is free to rewrite through it. Synthetic bindings (closure environments) stay pessimistic. Default on (`ABRASE_NO_TYPED_LD` to disable); cuts ~4–5% of executed opcodes on field-heavy code.
 
+## Compiler + Runtime: Tail-Resumptive Handler Fast Path
+
+An effect arm whose only completion is a tail `resume(expr)` already compiles to a plain `Ret` — the continuation cell and full register snapshot taken at `raise` are never read on that path. The compiler marks such arms in the dispatch table (a flag bit on the arm's fn-id entry), and `raise` then performs a plain call: no cell allocation, no snapshot, identical frame shape and semantics. Mixed handlers specialize per arm; non-tail arms keep the suspension path. Default on (`ABRASE_NO_TAIL_RESUME` to disable); ~3× on effect-dense loops (the dominant shape for `@cart` per-frame effects).
+
 ## Runtime: Type-Agnostic Value
 
 `Value` is a single 64-bit word with no tag. Type is known from compiler, which emits typed OpCode, and emits compiler masks (for constants and frame registers). The interpreter sees u64 for everything.

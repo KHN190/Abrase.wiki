@@ -1,35 +1,8 @@
 # 16. Compilation to Native Code (WIP)
 
-The sandboxing principle — user code may corrupt its own behavior, but cannot threaten embedding — currently relies on _bytecode execution_ within Myriad.
+The path has been made clear: Abrase will run in VM intrepreter for most of time, for example, developing a video game, writing visualaudios. It's simple to debug and is already 1.3~1.4x better than CPython.
 
-When compiling Abrase to native code (AOT), this protection dissolves:
-
-```rust
-Bytecode (safe):
-  deo value, 0xE0           // Only way to access VM state
-  // User cannot: mov rax, [arbitrary_address]
-
-Native Code (unsafe):
-  mov rax, [arbitrary_address]    // Direct memory access
-  jmp arbitrary_address           // Direct code jump
-  // VM sandbox does not exist
-```
-
-Thus opens problem:
-
-1. Read/write arbitrary memory outside its heap
-2. Call any function at any address
-3. Corrupt embedding's data structures
-4. Crash or compromise the host process
-
-_We do not want to compile Myriad runtime into native because of performance, which is the only reason we compile to native_.
-
-## Relation to Bytecode Safety
-
-Even bytecode loaded from disk can be corrupted or hand-modified. A capability system thus applies to **both** bytecode and native code:
-
-- **Bytecode + Myriad VM:** Device ports are already capability-gated (embedding decides which devices are available)
-- **Native Code:** Compiler injects explicit checks; manifest is the capability declaration
+And if we want to ship it to a native bare metal, let's say, a low-end chip with a few MBs memory with no OS. We can then transcompie Polka to rust (`no-std`), and bake it to bare metal from there. This half of work is WIP, but the preparation work is done - compiler, bytecode design are all here.
 
 ## Status
 
