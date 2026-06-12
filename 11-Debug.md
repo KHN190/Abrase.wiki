@@ -1,11 +1,26 @@
 # CLI
 
 ```
-abrase run    [--debug] <file.abe>    compile and execute main()
-abrase check  <file.abe>              type-check only; no execution
-abrase parse  <file.abe>              dump AST and parser errors
-abrase disasm <file.abe>              dump compiled bytecode
+abrase run     <file.abe> [flags]   compile and execute main()
+abrase check   <file.abe>           type-check only; no execution
+abrase disasm  <file.abe> [flags]   compile and dump bytecode
+abrase explain <file.abe>           AST → typeck → bytecode chain
+abrase export  <file.abe> <out.pk>  compile and write a .pk cartridge
+abrase load    <file.pk>  [flags]   load and execute a .pk cartridge
 ```
+
+Debug flags (run / load):
+
+```
+--trace      one line per opcode executed  →  [fn#id:pc] op   (stderr)
+--handlers   handler push / resume / pop events               (stderr)
+--leak       dump every live heap cell after exit             (stderr)
+--debug      alias for --trace --handlers
+BREAK_AT=<fn>:<pc> | <file.abe>:<line>   env: dump register window there
+TRACE_FN=<fn>[,<fn>]                     env: limit --trace/--debug to these fns
+```
+
+Compile flags (run / disasm / export): `--root <dir>` · `--int32` · `--no-builtin`.
 
 ## --debug output (stderr)
 
