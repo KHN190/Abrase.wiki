@@ -68,6 +68,12 @@ Three ways into a loaded module; all share §3 call machinery.
 
 **Statics initialisation** (applies to all three modes): before the first user entry point runs, the VM executes a compiler-synthesized `__module_init` function (exported under that name if statics are present). The host locates it by scanning the exports table for the name `"__module_init"`; there is no fixed fn_id or header field. `__module_init` allocates a single heap cell of `N` slots (one per `static`, in declaration order), publishes the handle via `DEO` to Module port `0x00` **before** evaluating any initialiser, then evaluates each initialiser with `st` in declaration order. Publishing first lets an initialiser read an earlier static (already stored) through the Module device; reading a later, not-yet-stored static yields `HANDLE_NONE` (forward reference). If no statics are declared, `__module_init` is absent and the Module device returns `HANDLE_NONE`. After init the cart only reads the table; "immutable" is a source-language guarantee enforced by the compiler, not a runtime lock.
 
+### 3.2 AOT carts
+
+An AOT-compiled cart is the same module reached through the same machinery — only its delivery differs. The toolchain can emit a host-injectable form exposing two items and **no `main`**: the serialized module bytes (`PK`) and `register_aot(vm)`, which installs any functions the compiler chose to run as native Rust. The host owns the entry: it reads the module, builds a VM, installs **its own** native registry and devices, calls `register_aot`, then drives whichever entry mode (§3.1) it wants — identical to driving an interpreted module.
+
+This keeps the native ABI as the sole contract. AOT carts bind their native imports late, by name, against whatever the host registered (§8); a host that registers extra natives extends the surface (§8.1) for AOT and interpreted carts alike. No host is baked into the emitted cart — the reference host that the standalone (`main`-bearing) emit hardcodes is a verification shim, not part of the contract.
+
 ## 4. Effect Protocol — Dispatch device `0xE0`
 
 ### 4.1 Handler frame, body, continuation
