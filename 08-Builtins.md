@@ -16,6 +16,25 @@ halt(code: Int) -> ()          // clean exit with code
 abort(msg: String) -> ()       // unrecoverable; stderr + nonzero exit; drops do not run
 ```
 
+## Strings
+
+Strings are UTF-8 byte sequences. `==` / `!=` compare content (byte-wise),
+not heap identity, matching Rust. There is no identity operator.
+
+```rust
+s.len() -> Int              // UTF-8 byte length
+s.byte_at(i: Int) -> Int    // byte 0..255 at index i
+s[i]                        // sugar for s.byte_at(i)
+s.slice(off: Int, len: Int) -> String  // fresh substring, byte range [off, off+len)
+```
+
+Indexing is byte-based (like Rust/Go), not codepoint-based; out-of-range or
+negative index yields `0`. Build codepoint iteration in-language over bytes;
+recover a `Char` from an ASCII byte with `s[i].to_c()`.
+
+`slice` returns a new owned `String` over the byte range `[off, off+len)`;
+the receiver is read-only. `off` and `len` clamp to `[0, len]`; a range landing mid-codepoint yields U+FFFD rather than panicking.
+
 ## Bitwise operators
 
 Int-only. C-like precedence.
