@@ -8,7 +8,7 @@ Dev runs in the VM interpreter (simple debug, ~1.3-1.4× CPython). To ship bare-
 
 Two backends, per module:
 
-- **Native** — modules without effects compile to plain Rust (registers → locals, `myriad::Heap` for allocation). Covers arithmetic/float/heap/calls/strings/regions and the scalar math builtins.
+- **Native** — modules without effects compile to plain Rust (registers → locals, `myriad::Heap` for allocation). Covers arithmetic/float/heap/calls/strings/regions and the scalar math builtins. Hot builtins (float math, `Int` conversions, and the `String`/`Bytes` natives — `len`, `byte_at`, `slice`, `to_bytes`, `==`) emit inline Rust rather than a `host.call` indirection.
 
 - **Hybrid** — modules with effects embed the VM, so *every* `.abe` transpiles today, correct by construction. Hybrid still compiles the pure functions to native Rust, leaving only effect/handler code interpreted.
 

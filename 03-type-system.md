@@ -4,18 +4,18 @@ Static typing with local, bidirectional inference. Types are fully explicit in s
 
 Abe provides:
 
-* Primitives (Int, Float, Bool, Char, String, Unit, Never), 
+* Primitives (Int, Float, Bool, Char, String, Bytes, Unit, Never), 
 * Compound types (tuple, array, list, record, variant), 
 * Functions, 
 * References, 
 * Generics,
 * Effect.
 
-Numeric semantics: `Int` wraps on overflow and traps on divide-by-zero; `Float` is IEEE-754 (`x/0.0 → ±inf`, `0.0/0.0 → NaN`). Width is a mode — default i64/f64, `--int32` makes them i32/f32.
+Numeric semantics: `Int` wraps on overflow (`i64::MAX + 1 → i64::MIN`, `-i64::MIN → i64::MIN`) and traps on `/` or `%` by zero **and** on the `i64::MIN / -1` / `i64::MIN % -1` overflow case; `Float` is IEEE-754 (`x/0.0 → ±inf`, `0.0/0.0 → NaN`, `sqrt(-1.0) → NaN`). Width is a mode — default i64/f64, `--int32` makes them i32/f32. Divide traps fire at runtime; a divide whose operands are compile-time constants is folded (no trap), so `MIN / -1` written with literals yields a value while the same with a runtime divisor traps.
 
 ```rust
 // Primitives
-Int, Float, Bool, Char, String, Unit
+Int, Float, Bool, Char, String, Bytes, Unit
 
 // Tuples
 (Int, String, Bool), (Int,)

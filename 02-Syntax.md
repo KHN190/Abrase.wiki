@@ -12,7 +12,7 @@ effects:     effect_name       (snake_case)
 _            wildcard / ignore
 ```
 
-Literals: `42`, `3.14`, `0xFF`, `0b1010`, `1_000`, `true`, `'a'`, `"hello {name}"`, `()`
+Literals: `42`, `3.14`, `0xFF`, `0b1010`, `1_000`, `true`, `'a'`, `"hello {name}"`, `b"\x1f\xff"`, `()`
 
 Comments: `//` line, `/* */` block.
 

@@ -35,6 +35,31 @@ recover a `Char` from an ASCII byte with `s[i].to_c()`.
 `slice` returns a new owned `String` over the byte range `[off, off+len)`;
 the receiver is read-only. `off` and `len` clamp to `[0, len]`; a range landing mid-codepoint yields U+FFFD rather than panicking.
 
+## Bytes
+
+`Bytes` is a packed binary buffer — the same heap layout as `String` (length word
++ bytes packed 8 per 64-bit word) but with **no UTF-8 invariant**. Use it for
+binary data (file contents, sprites, protocol frames) where `Array<Int>` would
+waste 8× the memory (one 64-bit cell per byte) and `String` would corrupt
+non-UTF-8 bytes.
+
+A byte-string literal builds a `Bytes` value directly, packed at load time (no
+`Array<Int>` blow-up). Escapes: `\xNN` (raw hex byte 0–255), `\n \t \r \\ \" \' \0`.
+ASCII source bytes stand for themselves; non-ASCII must be written `\xNN`. `\u{}`
+is rejected — byte strings are raw, not text.
+
+```rust
+static SPR: Bytes = b"\x1f\xc0\xff\x00"   // 4 packed bytes, no UTF-8 expansion
+s.to_bytes() -> Bytes                    // fresh copy of a String's bytes
+b.len() -> Int                           // byte length
+b.byte_at(i: Int) -> Int  /  b[i]        // byte 0..255 at index i (oob/neg → 0)
+b.slice(off: Int, len: Int) -> Bytes     // fresh sub-buffer, same clamp rules as String.slice
+```
+
+`Bytes` is a heap handle (rc'd, dropped like `String`); its ops are read-only
+(receiver not consumed). A single byte is an `Int` in `0..255` — there is no
+separate unsigned type.
+
 ## Bitwise operators
 
 Int-only. C-like precedence.
