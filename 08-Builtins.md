@@ -28,8 +28,9 @@ s[i]                        // sugar for s.byte_at(i)
 s.slice(off: Int, len: Int) -> String  // fresh substring, byte range [off, off+len)
 ```
 
-Indexing is byte-based (like Rust/Go), not codepoint-based; out-of-range or
-negative index yields `0`. Build codepoint iteration in-language over bytes;
+Indexing is byte-based (like Rust/Go), not codepoint-based; an out-of-range or
+negative index is a runtime trap (`byte_at: index i out of bounds for length n`),
+never a silent `0`. Build codepoint iteration in-language over bytes;
 recover a `Char` from an ASCII byte with `s[i].to_c()`.
 
 `slice` returns a new owned `String` over the byte range `[off, off+len)`;
@@ -52,13 +53,16 @@ is rejected — byte strings are raw, not text.
 static SPR: Bytes = b"\x1f\xc0\xff\x00"   // 4 packed bytes, no UTF-8 expansion
 s.to_bytes() -> Bytes                    // fresh copy of a String's bytes
 b.len() -> Int                           // byte length
-b.byte_at(i: Int) -> Int  /  b[i]        // byte 0..255 at index i (oob/neg → 0)
+b.byte_at(i: Int) -> Int  /  b[i]        // byte 0..255 at index i (oob/neg → trap, as String)
 b.slice(off: Int, len: Int) -> Bytes     // fresh sub-buffer, same clamp rules as String.slice
+b.concat(parts: Array<Bytes>) -> Bytes   // self ++ parts[0] ++ ... in one allocation
 ```
 
-`Bytes` is a heap handle (rc'd, dropped like `String`); its ops are read-only
-(receiver not consumed). A single byte is an `Int` in `0..255` — there is no
-separate unsigned type.
+`Bytes` is a heap handle (rc'd, dropped like `String`). `len`/`byte_at`/`slice`
+are read-only (receiver survives). `concat` is the n-ary join: it consumes the
+receiver and every element of `parts`, sizes the result once and copies each part
+exactly once (O(total bytes), no intermediate buffers). `parts` must be non-empty.
+A single byte is an `Int` in `0..255` — there is no separate unsigned type.
 
 ## Bitwise operators
 

@@ -231,6 +231,8 @@ The table outlives every frame. After `__module_init` the cart only reads it (`l
 
 A string handle is opaque. The cart's only legal operations on it are: pass to the mandatory string-handling natives, pass to `System.0x02`, store in cells / pass through calls like any other handle, and `drop`. The cart cannot inspect string contents through `ld`; the underlying cell representation is impl-defined.
 
+Host-side readers (`read_bytes`, `read_string`) accept any handle. A cell carries no kind tag, so the only check is consistency: a length word larger than the cell's byte capacity means the cell is not a string, and the read returns `None`. It never allocates from, or panics on, the length word.
+
 The loader produces a string handle for every handle-flagged constant whose pre-load value is in `0..string_count`, allocating a module-lifetime cell that holds the corresponding pool entry.
 
 ## 8. Mandatory Imports
